@@ -1,0 +1,132 @@
+// Speicher: alles liegt im localStorage dieses Browsers (auf deinem Handy).
+// Nichts davon geht ins Internet. Backup als JSON-Datei über die Einstellungen.
+
+import { DEFAULT_START, DEFAULT_WEEK_OPTIONS } from './plan.js';
+
+const KEY = 'htp:v1';
+const VERSION = 1;
+
+function fresh() {
+  return {
+    version: VERSION,
+    settings: { start: DEFAULT_START, theme: 'system', installHintDismissed: false },
+    weeks: {}, // { [woche]: { game, stress, boulderTue, gymBFri } }
+    days: {}, // { [datum]: { done, logs, notes, diary, coach } }
+    suggestions: {}, // { 'woche|übung': { kg, from, reason, status, srcDate } }
+  };
+}
+
+function load() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return fresh();
+    return migrate(JSON.parse(raw));
+  } catch {
+    return fresh();
+  }
+}
+
+function migrate(data) {
+  const base = fresh();
+  if (!data || typeof data !== 'object') return base;
+  return {
+    ...base,
+    ...data,
+    settings: { ...base.settings, ...(data.settings || {}) },
+    weeks: data.weeks || {},
+    days: data.days || {},
+    suggestions: data.suggestions || {},
+    version: VERSION,
+  };
+}
+
+let state = load();
+const listeners = new Set();
+let saveTimer = null;
+
+export function getState() {
+  return state;
+}
+
+export function saveNow() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  try {
+    localStorage.setItem(KEY, JSON.stringify(state));
+    return true;
+  } catch (e) {
+    console.error('Speichern fehlgeschlagen', e);
+    return false;
+  }
+}
+
+// Änderungen ausführen und speichern. quiet = ohne Neuzeichnen (z. B. beim Tippen)
+export function update(fn, { quiet = false, debounce = false } = {}) {
+  fn(state);
+  if (debounce) {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveNow, 400);
+  } else {
+    saveNow();
+  }
+  if (!quiet) listeners.forEach((l) => l(state));
+}
+
+export function subscribe(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+export function dayData(date) {
+  return state.days[date] || { done: {}, logs: {}, notes: '', diary: {}, coach: null };
+}
+
+export function ensureDay(s, date) {
+  if (!s.days[date]) s.days[date] = { done: {}, logs: {}, notes: '', diary: {}, coach: null };
+  const d = s.days[date];
+  d.done ||= {};
+  d.logs ||= {};
+  d.diary ||= {};
+  return d;
+}
+
+export function weekOptions(week) {
+  return { ...DEFAULT_WEEK_OPTIONS, ...(state.weeks[week] || {}) };
+}
+
+export function exportBackup() {
+  saveNow();
+  return JSON.stringify({ app: 'handball-trainingsplan', exportedAt: new Date().toISOString(), ...state }, null, 2);
+}
+
+export function importBackup(text) {
+  const data = JSON.parse(text);
+  if (!data || typeof data !== 'object' || !data.days || !data.settings) {
+    throw new Error('Die Datei ist kein Backup dieser App.');
+  }
+  delete data.app;
+  delete data.exportedAt;
+  state = migrate(data);
+  saveNow();
+  listeners.forEach((l) => l(state));
+}
+
+export function resetAll() {
+  state = fresh();
+  saveNow();
+  listeners.forEach((l) => l(state));
+}
+
+// Letztes eingetragenes Gewicht einer Übung vor einem Datum (für Platzhalter)
+export function lastWeight(exId, beforeDate) {
+  const dates = Object.keys(state.days)
+    .filter((d) => d < beforeDate)
+    .sort()
+    .reverse();
+  for (const d of dates) {
+    const sets = state.days[d].logs?.[exId]?.sets || [];
+    const kgs = sets.map((s) => Number(String(s.kg ?? '').replace(',', '.'))).filter((n) => Number.isFinite(n) && n > 0);
+    if (kgs.length) return Math.max(...kgs);
+  }
+  return null;
+}

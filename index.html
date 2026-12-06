@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="de" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Handball-Plan</title>
+    <meta name="description" content="8-Wochen-Trainingsplan Handball: Sprungkraft und Wurfkraft, mit Checkliste, Gewichts-Tracking und Tagebuch." />
+    <meta name="theme-color" content="#0c1c33" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Handball-Plan" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" id="statusbar" />
+    <script>
+      // Farbschema sofort setzen, damit nichts aufblitzt
+      try {
+        var s = (JSON.parse(localStorage.getItem('htp:v1') || '{}').settings || {});
+        var t = s.theme && s.theme !== 'system' ? s.theme : (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+        document.documentElement.setAttribute('data-theme', t);
+        if (t === 'light') {
+          document.getElementById('statusbar').setAttribute('content', 'default');
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#eef1f5');
+        }
+      } catch (e) {}
+    </script>
+    <link rel="preload" href="fonts/barlow-condensed-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="css/app.css" />
+  </head>
+  <body>
+    <main id="app" class="app"></main>
+    <nav class="tabs" aria-label="Hauptnavigation"><div class="tabs-inner" id="tabs"></div></nav>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <noscript><p style="padding:20px">Diese App braucht JavaScript.</p></noscript>
+    <script type="module" src="js/app.js"></script>
+  </body>
+</html>

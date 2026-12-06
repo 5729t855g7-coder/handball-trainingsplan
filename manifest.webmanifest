@@ -1,0 +1,19 @@
+{
+  "name": "Handball-Trainingsplan",
+  "short_name": "Handball-Plan",
+  "description": "8-Wochen-Trainingsplan Handball: Sprungkraft und Wurfkraft",
+  "lang": "de",
+  "dir": "ltr",
+  "id": "./",
+  "start_url": "./#/heute",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0c1c33",
+  "theme_color": "#0c1c33",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

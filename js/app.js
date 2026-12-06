@@ -1,9 +1,10 @@
-// Oberfläche: Heute, Plan (Kalender), Tagesansicht, Einstellungen.
-// Aufbau: render() zeichnet die aktuelle Ansicht als HTML, Klicks werden zentral über data-act verarbeitet.
+// Oberfläche: Heute, Plan, Ernährung, Mehr (Einstellungen) und die Tagesansicht.
+// Aufbau: render() zeichnet die aktuelle Ansicht als HTML, Klicks laufen zentral über data-act.
 
 import * as P from './plan.js';
 import * as C from './coach.js';
 import * as S from './store.js';
+import { groupBySlot, DEFAULT_TIMES, TIME_LABELS } from './tagesablauf.js';
 import { dayMarkdown, dayFilename } from './export.js';
 
 const $app = document.getElementById('app');
@@ -12,7 +13,10 @@ const $toast = document.getElementById('toast');
 
 const ui = {
   openDetails: new Set(), // aufgeklappte "So geht's"-Bereiche
-  sheetWeek: null, // offenes Wochen-Sheet im Plan
+  openEx: new Set(), // aufgeklappte Übungen
+  exInit: new Set(), // Tage, für die schon die erste offene Übung aufgeklappt wurde
+  daySeg: {}, // gewählter Reiter pro Tag
+  sheetWeek: null,
   arcAnimated: false,
   confirmReset: false,
 };
@@ -25,20 +29,30 @@ const esc = (s) =>
 const todayISO = () => P.toISO(new Date());
 const st = () => S.getState();
 const start = () => st().settings.start || P.DEFAULT_START;
-const planFor = (date) => P.dayPlan(date, start(), st().weeks);
+const times = () => ({ ...DEFAULT_TIMES, ...(st().settings.times || {}) });
+const planFor = (date) => P.dayPlan(date, start(), st().weeks, times());
 const sugKey = (week, exId) => `${week}|${exId}`;
+const num = (v) => {
+  const n = Number(String(v ?? '').replace(',', '.'));
+  return String(v ?? '').trim() !== '' && Number.isFinite(n) ? n : null;
+};
+const fmt1 = (x) => (Math.round(x * 10) / 10).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
 const ICON = {
   today:
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 18a9 9 0 0 1 18 0" stroke-dasharray="2.6 2.4"/><path d="M8 18a4 4 0 0 1 8 0"/></svg>',
-  plan:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2.5v3M16 2.5v3M8 13h2M14 13h2M8 17h2"/></svg>',
+  plan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2.5v3M16 2.5v3M8 13h2M14 13h2M8 17h2"/></svg>',
+  food: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h18a9 9 0 0 1-18 0Z"/><path d="M8 8c0-2 2-2 2-4M13 8c0-2 2-2 2-4"/></svg>',
   settings:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>',
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>',
   check: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3L13 4.5"/></svg>',
   left: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
   right: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>',
+  down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>',
+  share:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>',
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.2"/><circle cx="15" cy="17" r="2.2"/></svg>',
+  x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
 };
 
 function toast(msg) {
@@ -64,8 +78,7 @@ function applyTheme() {
   const pref = st().settings.theme || 'system';
   const theme = pref === 'system' ? (media.matches ? 'light' : 'dark') : pref;
   document.documentElement.dataset.theme = theme;
-  const color = theme === 'light' ? '#eef1f5' : '#0c1c33';
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', color);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#eef1f5' : '#0c1c33');
 }
 media.addEventListener?.('change', applyTheme);
 
@@ -75,22 +88,16 @@ function parseRoute() {
   const parts = (location.hash || '#/heute').replace(/^#\/?/, '').split('/');
   const name = parts[0] || 'heute';
   if (name === 'tag' && /^\d{4}-\d{2}-\d{2}$/.test(parts[1] || '')) return { name: 'tag', date: parts[1], focus: parts[2] };
-  if (['heute', 'plan', 'einstellungen'].includes(name)) return { name };
+  if (['heute', 'plan', 'ernaehrung', 'einstellungen'].includes(name)) return { name };
   return { name: 'heute' };
 }
 
 function renderNav(name) {
-  const tab = (id, href, label, icon) =>
-    `<a class="tab" href="${href}" ${name === id ? 'aria-current="page"' : ''}>${icon}<span>${label}</span></a>`;
   const current = name === 'tag' ? 'plan' : name;
+  const tab = (id, label, icon) =>
+    `<a class="tab" href="#/${id}" ${current === id ? 'aria-current="page"' : ''}>${icon}<span>${label}</span></a>`;
   $tabs.innerHTML =
-    tab('heute', '#/heute', 'Heute', ICON.today) +
-    tab('plan', '#/plan', 'Plan', ICON.plan) +
-    tab('einstellungen', '#/einstellungen', 'Einstellungen', ICON.settings);
-  $tabs.querySelectorAll('.tab').forEach((a) => {
-    if (a.getAttribute('href') === `#/${current}`) a.setAttribute('aria-current', 'page');
-    else a.removeAttribute('aria-current');
-  });
+    tab('heute', 'Heute', ICON.today) + tab('plan', 'Plan', ICON.plan) + tab('ernaehrung', 'Ernährung', ICON.food) + tab('einstellungen', 'Mehr', ICON.settings);
 }
 
 function render({ keepScroll = true } = {}) {
@@ -99,29 +106,32 @@ function render({ keepScroll = true } = {}) {
   let html = '';
   if (r.name === 'heute') html = viewToday();
   else if (r.name === 'plan') html = viewPlan();
+  else if (r.name === 'ernaehrung') html = viewNutrition();
   else if (r.name === 'tag') html = viewDay(r.date);
   else if (r.name === 'einstellungen') html = viewSettings();
   $app.innerHTML = html;
   renderNav(r.name);
   if (keepScroll) window.scrollTo(0, y);
-  afterRender(r);
+  afterRender();
 }
 
-function afterRender(r) {
-  if (r.name === 'plan' && ui.sheetWeek) openWeekSheet(ui.sheetWeek);
+function afterRender() {
+  if (ui.sheetWeek) openWeekSheet(ui.sheetWeek);
   $app.querySelectorAll('details[data-key]').forEach((d) =>
     d.addEventListener('toggle', () => {
       if (d.open) ui.openDetails.add(d.dataset.key);
       else ui.openDetails.delete(d.dataset.key);
     }),
   );
+  setupChart();
 }
 
 window.addEventListener('hashchange', () => {
   ui.confirmReset = false;
+  const r = parseRoute();
+  if (r.name === 'tag' && r.focus) ui.daySeg[r.date] = 'training';
   render({ keepScroll: false });
   window.scrollTo(0, 0);
-  const r = parseRoute();
   if (r.name === 'tag' && r.focus) {
     requestAnimationFrame(() => document.getElementById(`session-${r.focus}`)?.scrollIntoView({ block: 'start' }));
   }
@@ -133,7 +143,7 @@ function arcSvg(todayDate) {
   const cx = 160;
   const cy = 166;
   const r = 146;
-  const gap = 5; // Grad zwischen den Phasen
+  const gap = 5;
   const slots = 56;
   const phaseStarts = new Set([14, 35, 49]);
   const slotDeg = (180 - gap * 3) / slots;
@@ -157,7 +167,6 @@ function arcSvg(todayDate) {
     paths += `<path class="${cls}" style="--i:${i}" d="M ${pt(a0)} A ${r} ${r} 0 0 1 ${pt(a1)}"/>`;
     angle -= slotDeg;
   }
-  // Tor in der Mitte der Grundlinie (3 m breit, Bogen = 9 m)
   const half = (r / 9) * 1.5;
   const goal = `<path class="goal" d="M 4 ${cy} H ${cx - half} M ${cx + half} ${cy} H 316 M ${cx - half} ${cy} v 8 h ${half * 2} v -8"/>`;
   return `<svg viewBox="0 0 320 178" role="img" aria-label="Fortschritt über 56 Tage als gestrichelte 9-Meter-Linie">${goal}${paths}</svg>`;
@@ -165,47 +174,70 @@ function arcSvg(todayDate) {
 
 // ---------- Bausteine ----------
 
-function checklistHtml(plan, { openLinks = false } = {}) {
-  const done = S.dayData(plan.date).done || {};
-  const sessionById = Object.fromEntries(plan.sessions.map((s) => [s.id, s]));
-  return `<ul class="checks">${plan.checklist
-    .map((i) => {
-      const s = i.sessionId ? sessionById[i.sessionId] : null;
-      const sub = s ? [s.duration, i.optional ? 'optional' : ''].filter(Boolean).join(', ') : '';
-      const open =
-        openLinks && s && s.exercises?.length
-          ? `<a class="open-btn" href="#/tag/${plan.date}/${s.id}">Öffnen</a>`
-          : '';
-      return `<li><button class="check" data-act="check" data-date="${plan.date}" data-item="${i.id}" aria-pressed="${!!done[i.id]}">
-        <span class="box">${ICON.check}</span>
-        <span class="check-label">${i.kind === 'session' ? `<strong>${esc(i.label)}</strong>` : esc(i.label)}${sub ? `<span class="check-sub">${esc(sub)}</span>` : ''}</span>
-      </button>${open}</li>`;
-    })
-    .join('')}</ul>`;
+function timelineHtml(plan, { markNext = false, openLinks = false, showNotes = false } = {}) {
+  const data = S.dayData(plan.date);
+  const done = data.done || {};
+  const grams = data.protein?.g || {};
+  const sessions = Object.fromEntries(plan.sessions.map((s) => [s.id, s]));
+  let nextId = null;
+  if (markNext) {
+    const now = new Date();
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    nextId = plan.timeline.find((i) => i.time !== null && !done[i.id] && i.time >= nowMin - 20)?.id || null;
+  }
+  return groupBySlot(plan.timeline)
+    .map(
+      (g) => `<div class="tl-group"><h3 class="tl-head">${esc(g.label)}</h3><ul class="tl-list">${g.items
+        .map((i) => {
+          const s = i.sessionId ? sessions[i.sessionId] : null;
+          const open = openLinks && s?.exercises?.length ? `<a class="open-btn" href="#/tag/${plan.date}/${s.id}">Öffnen</a>` : '';
+          const g = grams[i.id] ?? i.protein;
+          const prot = i.kind === 'food' && g ? `<span class="tl-prot">${g} g</span>` : '';
+          const note = showNotes && s && !s.exercises?.length && s.note ? `<span class="check-note">${esc(s.note)}</span>` : '';
+          const sub = [i.sub, i.optional ? 'optional' : ''].filter(Boolean).join(', ');
+          return `<li class="tl-item${i.id === nextId ? ' next' : ''}${i.kind === 'session' ? ' is-session' : ''}">
+            <span class="tl-time">${esc(i.timeText)}</span>
+            <button class="check" data-act="check" data-date="${plan.date}" data-item="${i.id}" aria-pressed="${!!done[i.id]}">
+              <span class="box">${ICON.check}</span>
+              <span class="check-label">${i.kind === 'session' ? `<strong>${esc(i.label)}</strong>` : esc(i.label)}${
+                sub ? `<span class="check-sub">${esc(sub)}</span>` : ''
+              }${note}</span>
+            </button>${open || prot}</li>`;
+        })
+        .join('')}</ul></div>`,
+    )
+    .join('');
 }
 
 function progressHtml(date) {
   const p = dayProgress(date);
   if (!p) return '';
-  return `<div class="row spread"><span class="muted small" data-progress-text="${date}">${p.n} von ${p.total} erledigt</span></div>
-    <div class="progress" aria-hidden="true"><span data-progress-bar="${date}" style="--p:${p.ratio}"></span></div>`;
+  return `<div class="progress" aria-hidden="true"><span data-progress-bar="${date}" style="--p:${p.ratio}"></span></div>`;
+}
+
+function progressText(date) {
+  const p = dayProgress(date);
+  return p ? `<span class="muted small" data-progress-text="${date}">${p.n} von ${p.total}</span>` : '';
 }
 
 function refreshProgress(date) {
   const p = dayProgress(date);
   if (!p) return;
-  document.querySelectorAll(`[data-progress-text="${date}"]`).forEach((el) => (el.textContent = `${p.n} von ${p.total} erledigt`));
+  document.querySelectorAll(`[data-progress-text="${date}"]`).forEach((el) => (el.textContent = `${p.n} von ${p.total}`));
   document.querySelectorAll(`[data-progress-bar="${date}"]`).forEach((el) => el.style.setProperty('--p', p.ratio));
+  const prot = S.proteinFor(planFor(date));
+  document.querySelectorAll(`[data-protein-total="${date}"]`).forEach((el) => (el.textContent = `${prot} g`));
+  document.querySelectorAll(`[data-protein-bar="${date}"]`).forEach((el) => el.style.setProperty('--p', Math.min(1, prot / 150)));
 }
 
 function weekHint(o) {
   const out = [];
-  if (o.game === 'sa') out.push(o.boulderTue ? 'Spiel am Samstag, Bouldern am Dienstag nach Gym A, Freitag frei.' : 'Spiel am Samstag: Freitag nur locker bouldern, höchstens 60 min.');
-  if (o.game === 'so') out.push('Spiel am Sonntag: Freitag normal bouldern, Samstag Ruhetag.');
-  if (o.game === 'none') out.push('Kein Spiel: Samstag ist eine zweite Boulder-Session möglich, Sonntag Ruhetag.');
-  if (o.stress) out.push('Stressige Woche: Gym B fällt weg, Gym A bleibt.');
-  else if (o.gymBFri) out.push('Gym B ist am Freitag vor dem Bouldern, ohne Antritte.');
-  if (o.boulderTue && o.game !== 'sa') out.push('Bouldern ist am Dienstag nach Gym A.');
+  if (o.game === 'sa') out.push(o.boulderTue ? 'Bouldern Di nach Gym A, Freitag frei.' : 'Freitag nur locker bouldern, max. 60 min.');
+  if (o.game === 'so') out.push('Freitag normal bouldern, Samstag Ruhetag.');
+  if (o.game === 'none') out.push('Samstag optional bouldern, Sonntag Ruhetag.');
+  if (o.stress) out.push('Gym B fällt weg.');
+  else if (o.gymBFri) out.push('Gym B am Freitag, ohne Antritte.');
+  if (o.boulderTue && o.game !== 'sa') out.push('Bouldern Di nach Gym A.');
   return out.join(' ');
 }
 
@@ -221,115 +253,28 @@ function weekControls(week) {
     .join('');
   const chip = (key, label) =>
     `<button class="chip" aria-pressed="${!!o[key]}" data-act="weekOpt" data-week="${week}" data-key="${key}">${label}</button>`;
+  const gameTime =
+    o.game !== 'none'
+      ? `<label class="inline-field"><span>Anwurf</span><input class="input time" type="time" data-act="gameTime" data-week="${week}" value="${esc(
+          o.gameTime || times().game,
+        )}"></label>`
+      : '';
   return `<span class="field-label">Spiel am</span>
     <div class="seg" role="radiogroup" aria-label="Spieltag">${seg}</div>
+    ${gameTime}
     <div class="chips">${chip('stress', 'Stressige Woche')}${chip('boulderTue', 'Bouldern am Dienstag')}${chip('gymBFri', 'Gym B am Freitag')}</div>
     <p class="hint">${esc(weekHint(o))}</p>`;
 }
 
 function installBanner() {
-  const s = st().settings;
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
   const standalone = window.navigator.standalone || window.matchMedia('(display-mode: standalone)').matches;
-  if (!ios || standalone || s.installHintDismissed) return '';
-  return `<div class="banner"><p><strong>Als App installieren:</strong> In Safari unten auf das Teilen-Symbol tippen, dann „Zum Home-Bildschirm“.</p>
-    <button class="close" data-act="dismissInstall">Ausblenden</button></div>`;
+  if (!ios || standalone || st().settings.installHintDismissed) return '';
+  return `<div class="banner"><p>Als App: Teilen-Symbol, dann „Zum Home-Bildschirm“.</p>
+    <button class="close" data-act="dismissInstall" aria-label="Hinweis ausblenden">${ICON.x}</button></div>`;
 }
 
-// ---------- Ansicht: Heute ----------
-
-function viewToday() {
-  const t = todayISO();
-  const loc = P.locate(t, start());
-  const s0 = start();
-  const animate = !ui.arcAnimated;
-  ui.arcAnimated = true;
-  let html = `<p class="today-date">${esc(P.longDate(t))}</p>`;
-
-  if (!loc) {
-    const before = P.daysBetween(t, s0) > 0;
-    if (before) {
-      const n = P.daysBetween(t, s0);
-      html += `<div class="arc ${animate ? 'animate' : ''}">${arcSvg(t)}
-        <div class="arc-center"><div class="phase-name">Start in ${n} ${n === 1 ? 'Tag' : 'Tagen'}</div></div></div>
-        <p class="arc-caption">Woche 1 beginnt am ${esc(P.longDate(s0))}</p>`;
-      html += installBanner();
-      html += `<section class="block"><h2>Woche 1 vorbereiten</h2>${weekControls(1)}
-        <div class="btn-row"><a class="btn" href="#/tag/${s0}">Ersten Tag ansehen</a></div></section>`;
-      return html;
-    }
-    const doneDays = Array.from({ length: 56 }, (_, i) => dayProgress(P.addDays(s0, i))).filter((p) => p && p.ratio >= 1).length;
-    html += `<div class="arc">${arcSvg(t)}<div class="arc-center"><div class="phase-name">Plan geschafft</div></div></div>
-      <p class="arc-caption">${doneDays} von 56 Tagen komplett abgehakt</p>
-      <section class="block"><p>Die 8 Wochen sind vorbei. Im Plan siehst du alle Tage, in den Einstellungen kannst du ein neues Startdatum setzen.</p>
-      <div class="btn-row"><a class="btn" href="#/plan">Zum Plan</a><a class="btn ghost" href="#/einstellungen">Einstellungen</a></div></section>`;
-    return html;
-  }
-
-  const plan = planFor(t);
-  const dayNo = P.daysBetween(s0, t) + 1;
-  html += `<div class="arc ${animate ? 'animate' : ''}">${arcSvg(t)}
-    <div class="arc-center">
-      <div class="wk" aria-label="Woche ${plan.week} von 8">${plan.week}<small>/8</small></div>
-      <div class="phase-name">${esc(plan.phase.name)}</div>
-    </div></div>
-    <p class="arc-caption">${esc(plan.phase.focus)}<span>Tag ${dayNo} von 56</span></p>`;
-  html += installBanner();
-
-  // offene Coach-Vorschläge für heute
-  const pending = plan.sessions
-    .flatMap((s) => s.exercises || [])
-    .filter((ex) => st().suggestions[sugKey(plan.week, ex.id)]?.status === 'pending');
-  if (pending.length) {
-    html += `<div class="banner"><p><strong>${pending.length} ${pending.length === 1 ? 'Vorschlag' : 'Vorschläge'} vom Coach</strong> für heute warten auf deine Bestätigung.</p>
-      <a class="open-btn" href="#/tag/${t}/gymA">Ansehen</a></div>`;
-  }
-
-  html += `<section class="block"><div class="row spread"><h2>Heute</h2><a class="open-btn" href="#/tag/${t}">Tag öffnen</a></div>
-    ${progressHtml(t)}${checklistHtml(plan, { openLinks: true })}</section>`;
-
-  html += `<section class="block"><h2>Diese Woche anpassen</h2>${weekControls(plan.week)}</section>`;
-  return html;
-}
-
-// ---------- Ansicht: Plan ----------
-
-function viewPlan() {
-  const t = todayISO();
-  const s0 = start();
-  const curWeek = P.locate(t, s0)?.week;
-  let html = `<h1>8 Wochen</h1><p class="muted" style="margin-top:4px">Start: ${esc(P.longDate(s0))}. Tippe auf eine Woche, um sie anzupassen.</p>`;
-  html += `<div class="cal-head"><span></span>${P.WEEKDAYS_SHORT.map((d) => `<span>${d}</span>`).join('')}</div>`;
-  for (const ph of P.PHASES) {
-    const range = ph.weeks.length > 1 ? `Woche ${ph.weeks[0]}–${ph.weeks[ph.weeks.length - 1]}` : `Woche ${ph.weeks[0]}`;
-    html += `<div class="cal-phase"><h2>${esc(ph.name)}</h2><span class="muted small">${range}</span></div>`;
-    for (const w of ph.weeks) {
-      html += `<div class="cal-week"><button class="cal-wk ${w === curWeek ? 'current' : ''}" data-act="weekSheet" data-week="${w}" aria-label="Woche ${w} anpassen">W${w}${ICON.gear}</button>`;
-      for (let d = 0; d < 7; d++) {
-        const date = P.dateOf(w, d, s0);
-        const plan = planFor(date);
-        const prog = dayProgress(date);
-        const labels = plan.sessions
-          .filter((s) => s.type !== 'prehab' && s.type !== 'prehabShort')
-          .map((s) => P.SESSION_SHORT[s.type])
-          .slice(0, 2);
-        const light = plan.sessions.every((s) => s.type === 'rest' || s.type === 'free');
-        const cls = ['cell', prog.ratio >= 1 ? 'full' : '', date === t ? 'today' : '', date < t ? 'past' : '', light ? 'light' : '']
-          .filter(Boolean)
-          .join(' ');
-        const day = P.fromISO(date).getDate();
-        html += `<a class="${cls}" href="#/tag/${date}" style="--p:${prog.ratio}" aria-label="${esc(P.longDate(date))}: ${esc(
-          plan.sessions.map((s) => s.title).join(', '),
-        )}, ${prog.n} von ${prog.total} erledigt">
-          <span class="fill"></span><span class="d">${day}</span>${labels.map((l) => `<span class="s">${esc(l)}</span>`).join('')}</a>`;
-      }
-      html += `</div>`;
-    }
-  }
-  html += `<div class="legend"><span><b>A</b>Gym A</span><span><b>B</b>Gym B</span><span><b>HB</b>Handball</span><span><b>Bo</b>Bouldern</span><span><b>Spiel</b></span><span><b>Ruhe</b>Ruhetag</span></div>`;
-  html += `<dialog class="sheet" id="weekSheet" aria-labelledby="weekSheetTitle"></dialog>`;
-  return html;
-}
+const weekSheetDialog = () => `<dialog class="sheet" id="weekSheet" aria-labelledby="weekSheetTitle"></dialog>`;
 
 function openWeekSheet(week) {
   const dlg = document.getElementById('weekSheet');
@@ -348,6 +293,275 @@ function openWeekSheet(week) {
   };
 }
 
+// ---------- Ansicht: Heute ----------
+
+function viewToday() {
+  const t = todayISO();
+  const s0 = start();
+  const loc = P.locate(t, s0);
+  const animate = !ui.arcAnimated;
+  ui.arcAnimated = true;
+
+  if (!loc) {
+    const before = P.daysBetween(t, s0) > 0;
+    let html = `<div class="top-row"><p class="today-date">${esc(P.longDate(t))}</p>${
+      before ? `<button class="open-btn" data-act="weekSheet" data-week="1">Woche 1 anpassen</button>` : ''
+    }</div>`;
+    if (before) {
+      const n = P.daysBetween(t, s0);
+      html += `<div class="arc compact ${animate ? 'animate' : ''}">${arcSvg(t)}
+        <div class="arc-center"><div class="phase-name">Start in ${n} ${n === 1 ? 'Tag' : 'Tagen'}</div></div></div>
+        <p class="arc-caption">Woche 1 beginnt am ${esc(P.longDate(s0))}</p>${installBanner()}
+        <section class="block"><h2>Erster Tag</h2>${timelineHtml(planFor(s0), { openLinks: true })}</section>`;
+      return html + weekSheetDialog();
+    }
+    const doneDays = Array.from({ length: 56 }, (_, i) => dayProgress(P.addDays(s0, i))).filter((p) => p && p.ratio >= 1).length;
+    return (
+      html +
+      `<div class="arc compact">${arcSvg(t)}<div class="arc-center"><div class="phase-name">Plan geschafft</div></div></div>
+      <p class="arc-caption">${doneDays} von 56 Tagen komplett abgehakt</p>
+      <div class="btn-row" style="justify-content:center"><a class="btn" href="#/plan">Zum Plan</a><a class="btn ghost" href="#/einstellungen">Neues Startdatum</a></div>`
+    );
+  }
+
+  const plan = planFor(t);
+  const dayNo = P.daysBetween(s0, t) + 1;
+  let html = `<div class="top-row"><p class="today-date">${esc(P.longDate(t))}</p>
+      <button class="open-btn" data-act="weekSheet" data-week="${plan.week}">Woche anpassen</button></div>
+    <div class="arc compact ${animate ? 'animate' : ''}">${arcSvg(t)}
+      <div class="arc-center"><div class="wk" aria-label="Woche ${plan.week} von 8">${plan.week}<small>/8</small></div>
+      <div class="phase-name">${esc(plan.phase.name)}</div></div></div>
+    <p class="arc-caption">Tag ${dayNo} von 56</p>`;
+  html += installBanner();
+
+  const pending = plan.sessions
+    .flatMap((s) => s.exercises || [])
+    .filter((ex) => st().suggestions[sugKey(plan.week, ex.id)]?.status === 'pending');
+  if (pending.length) {
+    html += `<div class="banner"><p><strong>Coach:</strong> ${pending.length} ${pending.length === 1 ? 'Vorschlag' : 'Vorschläge'} für heute</p>
+      <a class="open-btn" href="#/tag/${t}/gymA">Ansehen</a></div>`;
+  }
+
+  html += `<section class="block"><div class="row spread"><h2>Heute</h2>${progressText(t)}</div>${progressHtml(t)}
+    ${timelineHtml(plan, { markNext: true, openLinks: true })}
+    <div class="btn-row"><a class="btn ghost wide" href="#/tag/${t}">Tagebuch und Details</a></div></section>`;
+  return html + weekSheetDialog();
+}
+
+// ---------- Ansicht: Plan ----------
+
+function viewPlan() {
+  const t = todayISO();
+  const s0 = start();
+  const curWeek = P.locate(t, s0)?.week;
+  let html = `<h1>8 Wochen</h1><p class="muted small" style="margin-top:4px">Tippe auf W1–W8, um eine Woche anzupassen.</p>`;
+  html += `<div class="cal-head"><span></span>${P.WEEKDAYS_SHORT.map((d) => `<span>${d}</span>`).join('')}</div>`;
+  for (const ph of P.PHASES) {
+    const range = ph.weeks.length > 1 ? `Woche ${ph.weeks[0]}–${ph.weeks[ph.weeks.length - 1]}` : `Woche ${ph.weeks[0]}`;
+    html += `<div class="cal-phase"><h2>${esc(ph.name)}</h2><span class="muted small">${range}</span></div>`;
+    for (const w of ph.weeks) {
+      html += `<div class="cal-week"><button class="cal-wk ${w === curWeek ? 'current' : ''}" data-act="weekSheet" data-week="${w}" aria-label="Woche ${w} anpassen">W${w}${ICON.gear}</button>`;
+      for (let d = 0; d < 7; d++) {
+        const date = P.dateOf(w, d, s0);
+        const plan = planFor(date);
+        const prog = dayProgress(date);
+        const labels = plan.sessions
+          .filter((s) => s.type !== 'prehab' && s.type !== 'prehabShort')
+          .map((s) => P.SESSION_SHORT[s.type])
+          .slice(0, 2);
+        const light = plan.sessions.every((s) => s.type === 'rest' || s.type === 'free');
+        const cls = ['cell', prog.ratio >= 1 ? 'full' : '', date === t ? 'today' : '', date < t ? 'past' : '', light ? 'light' : '']
+          .filter(Boolean)
+          .join(' ');
+        html += `<a class="${cls}" href="#/tag/${date}" style="--p:${prog.ratio}" aria-label="${esc(P.longDate(date))}: ${esc(
+          plan.sessions.map((s) => s.title).join(', '),
+        )}, ${prog.n} von ${prog.total} erledigt">
+          <span class="fill"></span><span class="d">${P.fromISO(date).getDate()}</span>${labels.map((l) => `<span class="s">${esc(l)}</span>`).join('')}</a>`;
+      }
+      html += `</div>`;
+    }
+  }
+  html += `<div class="legend"><span><b>A</b>Gym A</span><span><b>B</b>Gym B</span><span><b>HB</b>Handball</span><span><b>Bo</b>Bouldern</span><span><b>Spiel</b></span><span><b>Ruhe</b></span></div>`;
+  return html + weekSheetDialog();
+}
+
+// ---------- Ansicht: Ernährung ----------
+
+// Steigung in kg pro Woche aus den Einträgen der letzten 21 Tage (lineare Regression)
+export function weightTrend(list) {
+  if (list.length < 2) return null;
+  const last = list[list.length - 1][0];
+  const recent = list.filter(([d]) => P.daysBetween(d, last) <= 21);
+  if (recent.length < 2) return null;
+  const xs = recent.map(([d]) => P.daysBetween(recent[0][0], d));
+  if (xs[xs.length - 1] < 10) return null;
+  const ys = recent.map(([, kg]) => kg);
+  const mx = xs.reduce((a, b) => a + b, 0) / xs.length;
+  const my = ys.reduce((a, b) => a + b, 0) / ys.length;
+  const sxy = xs.reduce((a, x, i) => a + (x - mx) * (ys[i] - my), 0);
+  const sxx = xs.reduce((a, x) => a + (x - mx) ** 2, 0);
+  return sxx ? (sxy / sxx) * 7 : null;
+}
+
+function weightStatus(list) {
+  if (!list.length) return { cls: '', text: 'Wiege dich 1× pro Woche, montags vor dem Frühstück.' };
+  const rate = weightTrend(list);
+  if (rate === null) return { cls: '', text: 'Für einen Trend braucht es Einträge über mindestens 10 Tage.' };
+  const r = `${rate >= 0 ? '+' : '−'}${fmt1(Math.abs(rate))} kg pro Woche`;
+  if (rate < 0.1) return { cls: 'warn', text: `${r}: zu wenig. Iss rund 300 kcal mehr pro Tag, z. B. Haferflocken mit Milch und Banane.` };
+  if (rate > 0.5) return { cls: 'warn', text: `${r}: zu schnell. Weniger Süßes und Snacks.` };
+  return { cls: 'ok', text: `${r}: im Plan.` };
+}
+
+function weightChart(list) {
+  const s0 = start();
+  const end = P.addDays(s0, 55);
+  const base = list.find(([d]) => d >= s0)?.[1] ?? list[0]?.[1] ?? 74;
+  const first = list.length && list[0][0] < s0 ? list[0][0] : s0;
+  const last = list.length && list[list.length - 1][0] > end ? list[list.length - 1][0] : end;
+  const span = Math.max(1, P.daysBetween(first, last));
+  const kgs = list.map(([, kg]) => kg);
+  const yMin = Math.floor(Math.min(base - 1, ...kgs));
+  const yMax = Math.ceil(Math.max(base + 4.5, ...kgs));
+  const W = 340;
+  const H = 190;
+  const L = 30;
+  const R = 8;
+  const T = 14;
+  const B = 24;
+  const x = (d) => L + (P.daysBetween(first, d) / span) * (W - L - R);
+  const y = (kg) => T + (1 - (kg - yMin) / (yMax - yMin)) * (H - T - B);
+  // Zielbereich: +0,25 bis +0,5 kg pro Woche ab Woche 1
+  const corr = (rate, d) => base + (P.daysBetween(s0, d) / 7) * rate;
+  const band = `M ${x(s0)} ${y(corr(0.25, s0))} L ${x(end)} ${y(corr(0.25, end))} L ${x(end)} ${y(corr(0.5, end))} L ${x(s0)} ${y(corr(0.5, s0))} Z`;
+  let grid = '';
+  const step = yMax - yMin > 6 ? 2 : 1;
+  for (let v = yMin; v <= yMax; v += step) {
+    grid += `<line class="gl" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="ax" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+  }
+  for (let w = 1; w <= 8; w++) {
+    grid += `<text class="ax" x="${x(P.addDays(s0, (w - 1) * 7))}" y="${H - 6}">W${w}</text>`;
+  }
+  const pts = list.map(([d, kg]) => [Number(x(d).toFixed(1)), Number(y(kg).toFixed(1)), d, kg]);
+  const line = pts.length > 1 ? `<path class="wline" d="M ${pts.map(([px, py]) => `${px} ${py}`).join(' L ')}"/>` : '';
+  const dots = pts.map(([px, py]) => `<circle class="wdot" cx="${px}" cy="${py}" r="4.5"/>`).join('');
+  const label = `<text class="band-label" x="${x(end) - 2}" y="${y(corr(0.5, end)) - 7}" text-anchor="end">Zielbereich</text>`;
+  return `<div class="chart" data-points='${esc(JSON.stringify(pts))}'>
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Gewichtsverlauf mit Zielbereich">
+      ${grid}<path class="band" d="${band}"/>${label}${line}${dots}
+      <line class="cross" x1="0" x2="0" y1="${T}" y2="${H - B}" style="display:none"/>
+    </svg><div class="tip" role="status" hidden></div></div>`;
+}
+
+function setupChart() {
+  const box = $app.querySelector('.chart');
+  if (!box) return;
+  const pts = JSON.parse(box.dataset.points || '[]');
+  if (!pts.length) return;
+  const svg = box.querySelector('svg');
+  const tip = box.querySelector('.tip');
+  const cross = box.querySelector('.cross');
+  const show = (clientX) => {
+    const r = svg.getBoundingClientRect();
+    const vx = ((clientX - r.left) / r.width) * 340;
+    let best = pts[0];
+    for (const p of pts) if (Math.abs(p[0] - vx) < Math.abs(best[0] - vx)) best = p;
+    cross.setAttribute('x1', best[0]);
+    cross.setAttribute('x2', best[0]);
+    cross.style.display = '';
+    const d = P.fromISO(best[2]);
+    tip.textContent = `${P.WEEKDAYS_SHORT[(d.getDay() + 6) % 7]}, ${d.getDate()}.${d.getMonth() + 1}.: ${fmt1(best[3])} kg`;
+    tip.hidden = false;
+    tip.style.left = `${Math.min(Math.max((best[0] / 340) * 100, 18), 82)}%`;
+  };
+  const hide = () => {
+    tip.hidden = true;
+    cross.style.display = 'none';
+  };
+  svg.addEventListener('pointermove', (e) => show(e.clientX));
+  svg.addEventListener('pointerdown', (e) => show(e.clientX));
+  svg.addEventListener('pointerleave', hide);
+}
+
+function viewNutrition() {
+  const t = todayISO();
+  const plan = planFor(t) || (P.daysBetween(t, start()) > 0 ? planFor(start()) : null);
+  const list = S.weightList();
+  const status = weightStatus(list);
+  const lastEntry = list[list.length - 1];
+
+  let html = `<h1>Ernährung</h1>`;
+
+  html += `<section class="block tight"><div class="row spread"><h2>Gewicht</h2>${
+    lastEntry ? `<span class="muted small">zuletzt ${fmt1(lastEntry[1])} kg</span>` : ''
+  }</div>
+    <div class="weight-entry"><input class="input big" inputmode="decimal" id="weightInput" value="${st().weights[t] != null ? fmt1(num(st().weights[t])) : ''}" placeholder="${
+      lastEntry ? fmt1(lastEntry[1]) : '74,0'
+    }" aria-label="Gewicht heute in kg"><span class="unit">kg</span>
+    <button class="btn" data-act="saveWeight" data-date="${t}">Speichern</button></div>
+    <p class="status ${status.cls}">${esc(status.text)}</p>
+    ${weightChart(list)}
+    ${
+      list.length
+        ? `<details class="why" data-key="weights" ${ui.openDetails.has('weights') ? 'open' : ''}><summary>Alle Einträge (${list.length})</summary>
+        <ul class="entries">${[...list]
+          .reverse()
+          .map(
+            ([d, kg]) =>
+              `<li><span>${esc(P.longDate(d))}</span><strong>${fmt1(kg)} kg</strong><button class="icon-btn tiny" data-act="delWeight" data-date="${d}" aria-label="Eintrag löschen">${ICON.x}</button></li>`,
+          )
+          .join('')}</ul></details>`
+        : ''
+    }</section>`;
+
+  if (plan) {
+    const data = S.dayData(plan.date);
+    const prot = S.proteinFor(plan);
+    const extras = data.protein?.extra || [];
+    const grams = data.protein?.g || {};
+    const done = data.done || {};
+    const meals = plan.timeline.filter((i) => i.kind === 'food' && i.time !== null);
+    const label = plan.date === t ? 'heute' : `am ${P.longDate(plan.date)}`;
+    html += `<section class="block"><h2>Protein ${esc(label)}</h2>
+      <div class="prot-head"><span class="prot-num" data-protein-total="${plan.date}">${prot} g</span><span class="muted small">Ziel 110–150 g</span></div>
+      <div class="prot-bar" aria-hidden="true"><span data-protein-bar="${plan.date}" style="--p:${Math.min(1, prot / 150)}"></span><i style="left:${(110 / 150) * 100}%"></i></div>
+      <div class="chips">${[10, 20, 30].map((g) => `<button class="chip" data-act="addProtein" data-date="${plan.date}" data-val="${g}">+${g} g extra</button>`).join('')}
+      ${extras.map((g, i) => `<button class="chip on" data-act="delProtein" data-date="${plan.date}" data-i="${i}" aria-label="Extra ${g} g entfernen">${g} g ${ICON.x}</button>`).join('')}</div>
+    </section>
+    <section class="block"><h2>Mahlzeiten</h2>
+      <ul class="meals">${meals
+        .map(
+          (i) => `<li class="meal">
+          <span class="tl-time">${esc(i.timeText)}</span>
+          <button class="check" data-act="check" data-date="${plan.date}" data-item="${i.id}" aria-pressed="${!!done[i.id]}">
+            <span class="box">${ICON.check}</span><span class="check-label">${esc(i.label)}<span class="check-sub">${esc(i.sub)}</span></span></button>
+          ${
+            i.protein
+              ? `<label class="gram"><input inputmode="numeric" data-act="mealGram" data-date="${plan.date}" data-item="${i.id}" value="${esc(
+                  grams[i.id] ?? i.protein,
+                )}" aria-label="Protein in Gramm: ${esc(i.label)}"><span>g</span></label>`
+              : '<span></span>'
+          }</li>`,
+        )
+        .join('')}</ul></section>`;
+  }
+
+  html += `<section class="block"><h2>Ziele und Regeln</h2>
+    <dl class="goals">
+      <div><dt>Kalorien</dt><dd>3.300–3.600<small>kcal pro Tag</small></dd></div>
+      <div><dt>Protein</dt><dd>110–150<small>g pro Tag</small></dd></div>
+      <div><dt>Kohlenhydrate</dt><dd>370–520<small>g, mehr Mi und Spieltag</small></dd></div>
+      <div><dt>Gewicht</dt><dd>+0,25<small>kg pro Woche, max. 0,5</small></dd></div>
+    </dl>
+    <ul class="rules">
+      <li><strong>Trinken:</strong> über den Tag plus 0,5 l pro Trainingsstunde, Urin hellgelb.</li>
+      <li><strong>Spieltag:</strong> 3 h vorher viele Kohlenhydrate, 1 h vorher Banane, in der Halbzeit trinken.</li>
+      <li><strong>Gewicht steigt 2 Wochen nicht:</strong> rund 300 kcal mehr pro Tag.</li>
+      <li><strong>Supplements:</strong> kein Kreatin, kein Koffein oder Pre-Workout. Vitamin D nur nach Absprache mit dem Hausarzt.</li>
+    </ul></section>`;
+  return html;
+}
+
 // ---------- Ansicht: Tag ----------
 
 function viewDay(date) {
@@ -361,56 +575,80 @@ function viewDay(date) {
   const next = P.addDays(date, 1);
   const hasPrev = !!P.locate(prev, start());
   const hasNext = !!P.locate(next, start());
+  const trainSessions = plan.sessions.filter((s) => s.exercises?.length);
+  const hasGym = plan.sessions.some((s) => s.type === 'gymA' || s.type === 'gymB');
+  let seg = ui.daySeg[date] || (hasGym ? 'training' : 'ablauf');
+  if (seg === 'training' && !trainSessions.length) seg = 'ablauf';
+
+  const tabs = [['ablauf', 'Ablauf'], ...(trainSessions.length ? [['training', 'Training']] : []), ['tagebuch', 'Tagebuch']];
   let html = `<header class="day-head">
       <a class="icon-btn ${hasPrev ? '' : 'placeholder'}" href="#/tag/${prev}" aria-label="Vorheriger Tag">${ICON.left}</a>
       <div class="title"><h1>${esc(P.longDate(date))}</h1><p class="muted small">Woche ${plan.week}, ${esc(plan.phase.name)}</p></div>
       <a class="icon-btn ${hasNext ? '' : 'placeholder'}" href="#/tag/${next}" aria-label="Nächster Tag">${ICON.right}</a>
-    </header>`;
+    </header>
+    <div class="day-tabs"><div class="seg" role="tablist" aria-label="Bereich">${tabs
+      .map(
+        ([id, label]) =>
+          `<button role="tab" aria-selected="${seg === id}" aria-checked="${seg === id}" data-act="daySeg" data-date="${date}" data-val="${id}">${label}</button>`,
+      )
+      .join('')}</div>
+      <button class="icon-btn" data-act="exportMenu" aria-label="Tag exportieren">${ICON.share}</button></div>`;
 
-  html += `<section class="block"><h2>Checkliste</h2>${progressHtml(date)}${checklistHtml(plan)}</section>`;
-
-  for (const s of plan.sessions) html += sessionHtml(plan, s, data);
-
-  html += notesHtml(date, data);
-  html += diaryHtml(date, data);
-  html += `<section class="block"><h2>Export</h2>
-    <p class="muted small" style="margin-top:6px">Speichert den Tag als Markdown-Datei für Obsidian (mit Frontmatter, Checkliste, Gewichten, Coach und Tagebuch). Auf dem iPhone öffnet sich das Teilen-Menü: per AirDrop an den Mac schicken oder „In Dateien sichern“ und dann in den Vault legen.</p>
-    <div class="btn-row"><button class="btn" data-act="exportMd" data-date="${date}">Für Obsidian exportieren</button>
-    <button class="btn ghost" data-act="copyMd" data-date="${date}">Markdown kopieren</button></div></section>`;
+  if (seg === 'ablauf') {
+    html += `<section class="block tight"><div class="row spread"><h2>Ablauf</h2>${progressText(date)}</div>${progressHtml(date)}
+      ${timelineHtml(plan, { showNotes: true })}</section>`;
+  } else if (seg === 'training') {
+    for (const s of trainSessions) html += sessionHtml(plan, s, data);
+  } else {
+    html += notesHtml(date, data) + diaryHtml(date, data);
+  }
+  html += `<dialog class="sheet" id="exportSheet" aria-labelledby="exportTitle"><div class="row spread"><h2 id="exportTitle">Tag exportieren</h2>
+      <button class="btn ghost small-btn" data-act="closeExport">Schließen</button></div>
+      <p class="muted small" style="margin-top:6px">Markdown für Obsidian. Auf dem iPhone per AirDrop an den Mac oder „In Dateien sichern“.</p>
+      <div class="btn-row"><button class="btn" data-act="exportMd" data-date="${date}">Datei teilen</button>
+      <button class="btn ghost" data-act="copyMd" data-date="${date}">Kopieren</button></div></dialog>`;
   return html;
+}
+
+function exStatus(ex, log) {
+  const sets = (log?.sets || []).filter((x) => String(x.reps ?? '').trim() !== '');
+  return { done: sets.length, total: ex.p.sets || 0, complete: ex.p.sets ? sets.length >= ex.p.sets : false };
 }
 
 function sessionHtml(plan, s, data) {
   let html = `<section class="session" id="session-${s.id}"><div class="session-head"><h2>${esc(s.title)}</h2>${
     s.duration ? `<span class="muted small">${esc(s.duration)}</span>` : ''
   }</div>`;
-  if (s.note) html += `<p class="session-meta">${esc(s.note)}</p>`;
 
-  if (!s.exercises?.length) return html + '</section>';
-
-  // Vorschläge vom Coach für diese Einheit
   const incoming = s.exercises
     .map((ex) => ({ ex, sg: st().suggestions[sugKey(plan.week, ex.id)] }))
     .filter((x) => x.sg && x.sg.status === 'pending');
   if (incoming.length) {
     html += `<div class="coach-box"><h3>Vorschläge vom Coach</h3>
-      <p class="muted small">Aus deiner letzten Einheit berechnet. Erst nach deiner Bestätigung werden sie als Ziel eingetragen.</p>
       ${incoming
         .map(
-          ({ ex, sg }) => `<div class="coach-item"><div class="row spread"><strong>${esc(ex.name)}</strong></div>
-          ${changeHtml(sg.from, sg.kg)}
+          ({ ex, sg }) => `<div class="coach-item"><strong>${esc(ex.name)}</strong>${changeHtml(sg.from, sg.kg)}
           <p class="coach-reason">${esc(sg.reason)}</p>
           <div class="btn-row"><button class="btn small-btn" data-act="acceptSug" data-key="${sugKey(plan.week, ex.id)}">Übernehmen</button>
           <button class="btn ghost small-btn" data-act="dismissSug" data-key="${sugKey(plan.week, ex.id)}">Verwerfen</button></div></div>`,
         )
         .join('')}
-      ${incoming.length > 1 ? `<button class="btn wide" data-act="acceptAllIncoming" data-week="${plan.week}" data-session="${s.id}">Alle übernehmen</button>` : ''}
+      ${incoming.length > 1 ? `<button class="btn wide" data-act="acceptAllIncoming" data-week="${plan.week}">Alle übernehmen</button>` : ''}
     </div>`;
   }
 
-  for (const ex of s.exercises) html += exerciseHtml(plan, s, ex, data);
+  // Beim ersten Öffnen des Tages die erste noch offene Übung aufklappen
+  if (!ui.exInit.has(plan.date)) {
+    ui.exInit.add(plan.date);
+    const firstOpen = plan.sessions
+      .filter((x) => x.exercises?.length)
+      .flatMap((x) => x.exercises)
+      .find((ex) => ex.track && !exStatus(ex, data.logs?.[ex.id]).complete);
+    if (firstOpen) ui.openEx.add(`${plan.date}|${firstOpen.id}`);
+  }
 
-  if (s.type === 'gymA') html += coachHtml(plan, s, data);
+  for (const ex of s.exercises) html += exerciseHtml(plan, ex, data);
+  if (s.type === 'gymA') html += coachHtml(plan, data);
   return html + '</section>';
 }
 
@@ -427,94 +665,94 @@ function targetFor(plan, ex) {
   return null;
 }
 
-function exerciseHtml(plan, s, ex, data) {
+function exerciseHtml(plan, ex, data) {
   const p = ex.p;
   if (!ex.track) {
-    return `<div class="ex"><div class="ex-head"><h3>${esc(ex.name)}</h3><span class="muted small">${esc(p.text || '')}</span></div>
-      <p class="small" style="margin-top:6px">${esc(ex.how)}</p></div>`;
+    return `<div class="ex warm"><div class="row spread"><strong>${esc(ex.name)}</strong><span class="muted small">${esc(p.text || '')}</span></div>
+      <p class="small muted" style="margin-top:4px">${esc(ex.how)}</p></div>`;
   }
   const log = data.logs?.[ex.id] || { sets: [], clean: true };
+  const key = `${plan.date}|${ex.id}`;
+  const open = ui.openEx.has(key);
   const parts = P.prescriptionParts(p);
+  const short = parts.filter((x) => !x.endsWith('Pause')).join(', ');
   const target = ex.track === 'kg' ? targetFor(plan, ex) : null;
+  const stt = exStatus(ex, log);
+  const statusHtml = stt.complete
+    ? `<span class="ex-done" aria-label="erledigt">${ICON.check}</span>`
+    : `<span class="ex-count" data-count="${esc(key)}" aria-label="${stt.done} von ${stt.total} Sätzen">${stt.done}/${stt.total}</span>`;
+
+  let html = `<article class="ex${open ? ' open' : ''}${stt.complete ? ' complete' : ''}" id="ex-${ex.id}">
+    <button class="ex-toggle" data-act="toggleEx" data-key="${esc(key)}" aria-expanded="${open}">
+      <span class="ex-main"><span class="ex-title">${esc(ex.name)}${ex.optional ? ' <span class="muted small">(optional)</span>' : ''}</span>
+      <span class="ex-meta">${esc(short)}${target ? `<b>${C.fmtKg(target.kg)} kg ${target.label}</b>` : ''}</span></span>
+      ${statusHtml}<span class="chev">${ICON.down}</span>
+    </button>`;
+  if (!open) return html + '</article>';
+
   const loadNum = p.load && /^\d+(,\d+)?\s*kg$/.test(p.load) ? p.load.replace(/\s*kg$/, '') : '';
   const kgPh = target ? C.fmtKg(target.kg) : loadNum;
   const repPh = p.reps ?? p.secs ?? '';
   const rpePh = p.rpe ?? '';
   const nSets = Math.max(p.sets || 1, log.sets.length);
-  const key = `${plan.date}|${ex.id}`;
   const hasKg = ex.track === 'kg';
   const amountLabel = ex.track === 'time' ? 'Sek.' : 'Wdh.';
-
   let rows = `<div class="set ${hasKg ? '' : 'no-kg'}"><span></span>${hasKg ? `<span class="set-head">${esc(ex.kgHint || 'kg')}</span>` : ''}<span class="set-head">${amountLabel}</span><span class="set-head">RPE</span></div>`;
   for (let i = 0; i < nSets; i++) {
     const v = log.sets[i] || {};
     const input = (f, ph, mode, label) =>
       `<input data-act="set" data-date="${plan.date}" data-ex="${ex.id}" data-i="${i}" data-f="${f}" value="${esc(v[f] ?? '')}" placeholder="${esc(ph)}" inputmode="${mode}" enterkeyhint="next" autocomplete="off" aria-label="Satz ${i + 1}, ${label}">`;
     rows += `<div class="set ${hasKg ? '' : 'no-kg'}"><span class="set-n">${i + 1}</span>
-      ${hasKg ? input('kg', kgPh, 'decimal', 'Gewicht in kg') : ''}
-      ${input('reps', repPh, 'numeric', ex.track === 'time' ? 'Sekunden' : 'Wiederholungen')}
-      ${input('rpe', rpePh, 'decimal', 'RPE')}</div>`;
+      ${hasKg ? input('kg', kgPh, 'decimal', 'Gewicht') : ''}${input('reps', repPh, 'numeric', amountLabel)}${input('rpe', rpePh, 'decimal', 'RPE')}</div>`;
   }
-
-  return `<article class="ex" id="ex-${ex.id}">
-    <div class="ex-head"><div><h3>${esc(ex.name)}${ex.optional ? ' <span class="muted small">(optional)</span>' : ''}</h3>
-      <div class="pills">${parts.map((x) => `<span class="pill ${x.startsWith('RPE') ? 'rpe' : ''}">${esc(x)}</span>`).join('')}</div></div>
-      ${target ? `<div class="ex-target">${C.fmtKg(target.kg)} kg<small>${target.label}</small></div>` : ''}
-    </div>
-    ${p.note ? `<p class="ex-note">${esc(p.note)}</p>` : ''}
-    <details class="why" data-key="${esc(key)}" ${ui.openDetails.has(key) ? 'open' : ''}><summary>So geht's und warum</summary>
-      <p>${esc(ex.how)}</p><p class="muted">${esc(ex.why)}</p></details>
+  const rest = parts.find((x) => x.endsWith('Pause'));
+  html += `<div class="ex-body">
+    ${rest || p.note ? `<p class="ex-note">${esc([rest, p.note].filter(Boolean).join('. '))}</p>` : ''}
     <div class="sets">${rows}</div>
     <div class="ex-actions">
       <button class="btn ghost small-btn" data-act="fillPlan" data-date="${plan.date}" data-ex="${ex.id}">Wie geplant</button>
       <button class="btn ghost small-btn" data-act="addSet" data-date="${plan.date}" data-ex="${ex.id}">Satz dazu</button>
-      ${
-        ex.progression
-          ? `<button class="chip clean" aria-pressed="${log.clean !== false}" data-act="toggleClean" data-date="${plan.date}" data-ex="${ex.id}">Technik sauber</button>`
-          : ''
-      }
+      ${ex.progression ? `<button class="chip clean" aria-pressed="${log.clean !== false}" data-act="toggleClean" data-date="${plan.date}" data-ex="${ex.id}">Technik sauber</button>` : ''}
     </div>
-  </article>`;
+    <details class="why" data-key="${esc(key)}" ${ui.openDetails.has(key) ? 'open' : ''}><summary>So geht's</summary>
+      <p>${esc(ex.how)}</p><p class="muted">${esc(ex.why)}</p></details>
+  </div></article>`;
+  return html;
 }
 
-function coachHtml(plan, s, data) {
+function coachHtml(plan, data) {
   const nextDate = P.nextSessionDate(plan.date, 'gymA', start(), st().weeks);
   const results = data.coach?.results || [];
   let html = `<div class="coach-box" id="coach"><h3>Coach</h3>`;
-  if (!nextDate) {
-    html += `<p class="muted small" style="margin-top:4px">Das ist die letzte Gym-A-Einheit im Plan. Es gibt keine nächste Woche mehr, für die der Coach rechnen kann.</p></div>`;
-    return html;
-  }
-  html += `<p class="muted small" style="margin-top:4px">Prüft deine Gewichte und RPE-Werte nach den Plan-Regeln und schlägt die Gewichte für die nächste Gym-A-Einheit vor (${esc(
-    P.longDate(nextDate),
-  )}).</p>
+  if (!nextDate) return html + `<p class="muted small">Letzte Gym-A-Einheit im Plan, keine Vorschläge mehr.</p></div>`;
+  html += `<p class="muted small">Vorschläge für ${esc(P.longDate(nextDate))}, nach den Plan-Regeln.</p>
     <div class="btn-row"><button class="btn signal wide" data-act="coach" data-date="${plan.date}">Training auswerten & nächste Woche planen</button></div>`;
   if (results.length) {
     const nextWeek = P.locate(nextDate, start()).week;
+    let pendingCount = 0;
     html += results
       .map((r) => {
         const sg = st().suggestions[sugKey(nextWeek, r.exId)];
         let action = '';
         if (r.status !== 'none' && sg && sg.srcDate === plan.date) {
-          if (sg.status === 'pending')
+          if (sg.status === 'pending') {
+            pendingCount++;
             action = `<div class="btn-row"><button class="btn small-btn" data-act="acceptSug" data-key="${sugKey(nextWeek, r.exId)}">Übernehmen</button>
               <button class="btn ghost small-btn" data-act="dismissSug" data-key="${sugKey(nextWeek, r.exId)}">Verwerfen</button></div>`;
-          else action = `<p class="status-tag">${sg.status === 'accepted' ? 'Übernommen' : 'Verworfen'}</p>`;
+          } else action = `<p class="status-tag">${sg.status === 'accepted' ? 'Übernommen' : 'Verworfen'}</p>`;
         }
         const change = r.status === 'none' ? '' : changeHtml(r.from, r.to);
         return `<div class="coach-item"><strong>${esc(r.name)}</strong>${change}<p class="coach-reason">${esc(r.reason)}</p>${action}</div>`;
       })
       .join('');
-    const pendingCount = results.filter((r) => st().suggestions[sugKey(nextWeek, r.exId)]?.status === 'pending' && st().suggestions[sugKey(nextWeek, r.exId)]?.srcDate === plan.date).length;
-    if (pendingCount > 1)
-      html += `<button class="btn wide" data-act="acceptAllFrom" data-date="${plan.date}" data-week="${nextWeek}">Alle übernehmen</button>`;
+    if (pendingCount > 1) html += `<button class="btn wide" data-act="acceptAllFrom" data-date="${plan.date}" data-week="${nextWeek}">Alle übernehmen</button>`;
   }
   return html + '</div>';
 }
 
 function notesHtml(date, data) {
-  return `<section class="block"><h2>Trainings-Notizen</h2>
-    <textarea class="input" data-act="notes" data-date="${date}" placeholder="Wie lief das Training? Was war schwer, was leicht?" aria-label="Trainings-Notizen">${esc(data.notes || '')}</textarea></section>`;
+  return `<section class="block tight"><h2>Trainings-Notizen</h2>
+    <textarea class="input" data-act="notes" data-date="${date}" placeholder="Was lief gut, was war schwer?" aria-label="Trainings-Notizen">${esc(data.notes || '')}</textarea></section>`;
 }
 
 function scale(date, key, values, current, cls = '') {
@@ -536,12 +774,9 @@ function diaryHtml(date, data) {
   ];
   const anyPain = ['knee', 'heel', 'shoulder'].some((k) => d[k] === 'schmerz');
   return `<section class="block"><h2>Tagebuch</h2>
-    <span class="field-label">Stimmung (1 = sehr schlecht, 5 = sehr gut)</span>${scale(date, 'mood', five, d.mood)}
-    <span class="field-label">Schlafqualität (1 bis 5)</span>${scale(date, 'sleepQ', five, d.sleepQ)}
-    <div class="two-col">
-      <label><span class="field-label">Schlaf in Stunden</span><input class="input" inputmode="decimal" data-act="diaryInput" data-date="${date}" data-key="sleepH" value="${esc(d.sleepH ?? '')}" placeholder="z. B. 8,5"></label>
-      <label><span class="field-label">Gewicht in kg</span><input class="input" inputmode="decimal" data-act="diaryInput" data-date="${date}" data-key="weight" value="${esc(d.weight ?? '')}" placeholder="optional"></label>
-    </div>
+    <span class="field-label">Stimmung (1–5)</span>${scale(date, 'mood', five, d.mood)}
+    <span class="field-label">Schlaf (1–5)</span>${scale(date, 'sleepQ', five, d.sleepQ)}
+    <label class="inline-field"><span>Schlaf in Stunden</span><input class="input short" inputmode="decimal" data-act="diaryInput" data-date="${date}" data-key="sleepH" value="${esc(d.sleepH ?? '')}" placeholder="8,5"></label>
     <span class="field-label">Muskelkater</span>${scale(
       date,
       'soreness',
@@ -554,24 +789,21 @@ function diaryHtml(date, data) {
       d.soreness,
       'four',
     )}
-    <span class="field-label">Schmerz-Check</span>
+    <span class="field-label">Schmerz</span>
     <div class="pain-row"><span>Knie</span>${scale(date, 'knee', pain, d.knee, 'three')}</div>
     <div class="pain-row"><span>Ferse</span>${scale(date, 'heel', pain, d.heel, 'three')}</div>
     <div class="pain-row"><span>Schulter</span>${scale(date, 'shoulder', pain, d.shoulder, 'three')}</div>
-    ${
-      anyPain
-        ? `<div class="warn-box"><strong>Achtung:</strong> Bei Schmerz in Knie, Ferse oder Wurfschulter Sprünge reduzieren und mit Trainer oder Arzt sprechen. Muskelkater ist normal, Schmerz in Gelenken oder Sehnen nicht.</div>`
-        : ''
-    }
-    <span class="field-label">Tagebuch</span>
-    <textarea class="input" data-act="diaryInput" data-date="${date}" data-key="text" placeholder="Wie geht's dir heute?" aria-label="Tagebuch">${esc(d.text || '')}</textarea>
+    ${anyPain ? `<div class="warn-box">Sprünge reduzieren und mit Trainer oder Arzt sprechen.</div>` : ''}
+    <span class="field-label">Notiz</span>
+    <textarea class="input" data-act="diaryInput" data-date="${date}" data-key="text" placeholder="Wie geht's dir?" aria-label="Tagebuch">${esc(d.text || '')}</textarea>
   </section>`;
 }
 
-// ---------- Ansicht: Einstellungen ----------
+// ---------- Ansicht: Mehr (Einstellungen) ----------
 
 function viewSettings() {
   const s = st().settings;
+  const tm = times();
   const themeSeg = [
     ['system', 'System'],
     ['light', 'Hell'],
@@ -579,35 +811,38 @@ function viewSettings() {
   ]
     .map(([v, l]) => `<button role="radio" aria-checked="${(s.theme || 'system') === v}" data-act="theme" data-val="${v}">${l}</button>`)
     .join('');
-  return `<h1>Einstellungen</h1>
-  <section class="block">
+  return `<h1>Mehr</h1>
+  <section class="block tight">
+    <div class="setting"><h2>Trainingszeiten</h2>
+      <p class="muted small" style="margin-top:4px">Daraus rechnet die App die Uhrzeiten im Tagesablauf.</p>
+      <div class="times">${Object.keys(DEFAULT_TIMES)
+        .map(
+          (k) =>
+            `<label class="time-row"><span>${esc(TIME_LABELS[k])}</span><input class="input time" type="time" data-act="time" data-key="${k}" value="${esc(tm[k])}"></label>`,
+        )
+        .join('')}</div>
+    </div>
     <div class="setting"><h2>Startdatum</h2>
-      <p class="muted small" style="margin-top:4px">An diesem Tag beginnt Woche 1. Am besten ein Montag.</p>
-      <input class="input" type="date" data-act="start" value="${esc(s.start)}" style="margin-top:10px" aria-label="Startdatum">
+      <input class="input" type="date" data-act="start" value="${esc(s.start)}" style="margin-top:10px" aria-label="Startdatum, Montag von Woche 1">
     </div>
     <div class="setting"><h2>Darstellung</h2><div class="seg" role="radiogroup" aria-label="Darstellung" style="margin-top:10px">${themeSeg}</div></div>
-    <div class="setting"><h2>Deine Daten</h2>
-      <p class="muted small" style="margin-top:4px">Alles wird nur auf diesem Gerät gespeichert. Speichere ab und zu ein Backup, zum Beispiel in iCloud Drive, damit nichts verloren geht.</p>
+    <div class="setting"><h2>Daten</h2>
+      <p class="muted small" style="margin-top:4px">Alles bleibt auf diesem Handy. Speichere ab und zu ein Backup.</p>
       <div class="btn-row"><button class="btn" data-act="backup">Backup speichern</button>
       <button class="btn ghost" data-act="restore">Backup laden</button>
       <input type="file" id="restoreFile" accept="application/json,.json" hidden></div>
-      <div class="btn-row"><button class="btn danger" data-act="reset">${ui.confirmReset ? 'Wirklich alles löschen? Nochmal tippen' : 'Alle Daten löschen'}</button></div>
-    </div>
-    <div class="setting"><h2>Auf dem iPhone installieren</h2>
-      <ol class="steps"><li>Diese Seite in <strong>Safari</strong> öffnen.</li><li>Unten auf das <strong>Teilen-Symbol</strong> tippen.</li><li><strong>Zum Home-Bildschirm</strong> wählen und bestätigen.</li></ol>
-      <p class="muted small" style="margin-top:8px">Danach startet der Plan wie eine App und funktioniert auch ohne Internet im Gym.</p>
+      <div class="btn-row"><button class="btn danger" data-act="reset">${ui.confirmReset ? 'Wirklich löschen? Nochmal tippen' : 'Alle Daten löschen'}</button></div>
     </div>
     <div class="setting"><h2>So rechnet der Coach</h2>
-      <p class="small" style="margin-top:6px">Nach Gym A prüft der Coach jede Übung mit Gewicht nach der Regel aus deinem Plan:</p>
-      <ol class="steps small">
-        <li>Alle Sätze mit den geplanten Wiederholungen geschafft, RPE nicht höher als geplant, Technik sauber: mehr Gewicht. Trap-Bar und Hip Thrust +2,5 kg, bei viel Reserve (RPE mindestens 1 unter Plan) +5 kg. Kurzhantel-Übungen in kleineren Schritten.</li>
-        <li>Ein Satz nicht geschafft, RPE zu hoch, Technik unsauber oder etwas zieht: Das Gewicht bleibt gleich.</li>
-        <li>Ändert sich das Schema (z. B. 3 × 6 auf 4 × 4), rechnet der Coach aus deinem besten Satz das passende Gewicht um. In Woche 8 wird es dadurch bewusst leichter.</li>
-      </ol>
-      <p class="muted small" style="margin-top:8px">Die Vorschläge werden erst nach deiner Bestätigung als Ziel eingetragen. Sprünge und Medizinballwürfe haben feste Vorgaben aus dem Plan.</p>
+      <ul class="rules small">
+        <li>Alle Sätze geschafft, RPE nicht über Plan, Technik sauber: mehr Gewicht (+2,5 kg, bei viel Reserve +5 kg).</li>
+        <li>Satz verpasst, RPE zu hoch oder Technik unsauber: Gewicht bleibt.</li>
+        <li>Neues Schema (z. B. 3 × 6 auf 4 × 4): Umrechnung aus deinem besten Satz.</li>
+      </ul>
     </div>
-    <div class="setting"><h2>Über die App</h2>
-      <p class="muted small" style="margin-top:4px">Version 1.0. Inhalt: Trainingsplan Handball, Sprung- und Wurfkraft, 8 Wochen. Bei Schmerzen gilt immer: Trainer oder Arzt fragen.</p>
+    <div class="setting"><h2>Installieren</h2>
+      <p class="small" style="margin-top:4px">In Safari: Teilen-Symbol, dann „Zum Home-Bildschirm“.</p>
+      <p class="muted small" style="margin-top:8px">Version 1.1</p>
     </div>
   </section>`;
 }
@@ -621,7 +856,7 @@ function markdownFor(date) {
     .flatMap((s) => s.exercises || [])
     .map((ex) => st().suggestions[sugKey(plan.week, ex.id)] && { ...st().suggestions[sugKey(plan.week, ex.id)], exId: ex.id })
     .filter(Boolean);
-  return dayMarkdown(plan, data, incoming);
+  return dayMarkdown(plan, data, incoming, { weight: st().weights[date], protein: S.proteinFor(plan) });
 }
 
 async function shareOrDownload(filename, text, mime) {
@@ -665,28 +900,21 @@ async function copyText(text) {
 
 // ---------- Aktionen ----------
 
-function setLogValue(date, exId, i, field, value) {
-  S.update(
-    (s) => {
-      const d = S.ensureDay(s, date);
-      const log = (d.logs[exId] ||= { sets: [], clean: true });
-      while (log.sets.length <= i) log.sets.push({});
-      log.sets[i][field] = value.trim();
-    },
-    { quiet: true, debounce: true },
-  );
+function findExercise(date, exId) {
+  return planFor(date)
+    .sessions.flatMap((s) => s.exercises || [])
+    .find((e) => e.id === exId);
 }
 
 function fillPlan(date, exId) {
   const plan = planFor(date);
-  const ex = plan.sessions.flatMap((s) => s.exercises || []).find((e) => e.id === exId);
+  const ex = findExercise(date, exId);
   if (!ex) return;
   const target = ex.track === 'kg' ? targetFor(plan, ex) : null;
   const loadNum = ex.p.load && /^\d+(,\d+)?\s*kg$/.test(ex.p.load) ? ex.p.load.replace(/\s*kg$/, '') : '';
   const kg = target ? C.fmtKg(target.kg) : loadNum;
   S.update((s) => {
-    const d = S.ensureDay(s, date);
-    const log = (d.logs[exId] ||= { sets: [], clean: true });
+    const log = (S.ensureDay(s, date).logs[exId] ||= { sets: [], clean: true });
     const n = Math.max(ex.p.sets || 1, log.sets.length);
     for (let i = 0; i < n; i++) {
       const cur = log.sets[i] || {};
@@ -697,7 +925,7 @@ function fillPlan(date, exId) {
       };
     }
   });
-  toast(!kg && ex.track === 'kg' ? 'Trag beim ersten Mal dein Gewicht selbst ein, dazu den RPE.' : 'Trag noch deinen RPE ein.');
+  toast(!kg && ex.track === 'kg' ? 'Trag noch Gewicht und RPE ein.' : 'Trag noch deinen RPE ein.');
 }
 
 function runCoach(date) {
@@ -706,33 +934,33 @@ function runCoach(date) {
   const nextDate = P.nextSessionDate(date, 'gymA', start(), st().weeks);
   if (!session || !nextDate) return;
   S.saveNow();
-  const data = S.dayData(date);
-  const results = C.evaluateSession(session, plan.week, data.logs);
+  const results = C.evaluateSession(session, plan.week, S.dayData(date).logs);
   const nextWeek = P.locate(nextDate, start()).week;
   S.update((s) => {
     const d = S.ensureDay(s, date);
     d.coach = { at: new Date().toISOString(), nextDate, results };
     for (const r of results) {
       if (r.status === 'none') continue;
-      s.suggestions[sugKey(nextWeek, r.exId)] = {
-        exId: r.exId,
-        kg: r.to,
-        from: r.from,
-        reason: r.reason,
-        status: 'pending',
-        srcDate: date,
-      };
+      s.suggestions[sugKey(nextWeek, r.exId)] = { exId: r.exId, kg: r.to, from: r.from, reason: r.reason, status: 'pending', srcDate: date };
     }
   });
   const n = results.filter((r) => r.status !== 'none').length;
-  toast(n ? `${n} ${n === 1 ? 'Vorschlag' : 'Vorschläge'} für ${P.longDate(nextDate)}` : 'Keine Gewichte zum Auswerten eingetragen');
+  toast(n ? `${n} ${n === 1 ? 'Vorschlag' : 'Vorschläge'} für ${P.longDate(nextDate)}` : 'Keine Gewichte eingetragen');
   requestAnimationFrame(() => document.getElementById('coach')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
 }
 
-function setSuggestion(key, status) {
+function saveWeight(date) {
+  const kg = num(document.getElementById('weightInput')?.value);
+  if (!kg || kg < 30 || kg > 200) {
+    toast('Bitte ein Gewicht in kg eintragen, z. B. 74,2');
+    return;
+  }
   S.update((s) => {
-    if (s.suggestions[key]) s.suggestions[key].status = status;
+    s.weights[date] = kg;
+    const d = S.ensureDay(s, date);
+    if (P.locate(date, start())?.dow === 0) d.done['b-weigh'] = true;
   });
+  toast(`${fmt1(kg)} kg gespeichert`);
 }
 
 document.addEventListener('click', async (e) => {
@@ -774,23 +1002,35 @@ document.addEventListener('click', async (e) => {
       document.getElementById('weekSheet')?.close();
       ui.sheetWeek = null;
       break;
+    case 'daySeg':
+      ui.daySeg[date] = val;
+      render({ keepScroll: false });
+      break;
+    case 'toggleEx':
+      if (ui.openEx.has(key)) ui.openEx.delete(key);
+      else ui.openEx.add(key);
+      render();
+      break;
+    case 'exportMenu':
+      document.getElementById('exportSheet')?.showModal();
+      break;
+    case 'closeExport':
+      document.getElementById('exportSheet')?.close();
+      break;
     case 'fillPlan':
       fillPlan(date, ex);
       break;
     case 'addSet':
       S.update((s) => {
-        const d = S.ensureDay(s, date);
-        const log = (d.logs[ex] ||= { sets: [], clean: true });
-        const plan = planFor(date);
-        const exDef = plan.sessions.flatMap((x) => x.exercises || []).find((x) => x.id === ex);
+        const log = (S.ensureDay(s, date).logs[ex] ||= { sets: [], clean: true });
+        const exDef = findExercise(date, ex);
         while (log.sets.length < (exDef?.p.sets || 0)) log.sets.push({});
         log.sets.push({});
       });
       break;
     case 'toggleClean':
       S.update((s) => {
-        const d = S.ensureDay(s, date);
-        const log = (d.logs[ex] ||= { sets: [], clean: true });
+        const log = (S.ensureDay(s, date).logs[ex] ||= { sets: [], clean: true });
         log.clean = log.clean === false;
       });
       break;
@@ -798,21 +1038,22 @@ document.addEventListener('click', async (e) => {
       runCoach(date);
       break;
     case 'acceptSug':
-      setSuggestion(key, 'accepted');
+      S.update((s) => {
+        if (s.suggestions[key]) s.suggestions[key].status = 'accepted';
+      });
       toast('Als Ziel eingetragen');
       break;
     case 'dismissSug':
-      setSuggestion(key, 'dismissed');
+      S.update((s) => {
+        if (s.suggestions[key]) s.suggestions[key].status = 'dismissed';
+      });
       break;
-    case 'acceptAllIncoming': {
-      const plan = P.dayPlan(P.dateOf(Number(week), 0, start()), start(), st().weeks);
+    case 'acceptAllIncoming':
       S.update((s) => {
         for (const [k, sg] of Object.entries(s.suggestions)) if (k.startsWith(`${week}|`) && sg.status === 'pending') sg.status = 'accepted';
       });
-      void plan;
       toast('Alle als Ziel eingetragen');
       break;
-    }
     case 'acceptAllFrom':
       S.update((s) => {
         for (const [k, sg] of Object.entries(s.suggestions))
@@ -826,18 +1067,40 @@ document.addEventListener('click', async (e) => {
         d.diary[key] = String(d.diary[key]) === String(val) ? '' : isNaN(Number(val)) ? val : Number(val);
       });
       break;
+    case 'saveWeight':
+      saveWeight(date);
+      break;
+    case 'delWeight':
+      S.update((s) => {
+        delete s.weights[date];
+      });
+      break;
+    case 'addProtein':
+      S.update((s) => {
+        S.ensureDay(s, date).protein.extra.push(Number(val));
+      });
+      break;
+    case 'delProtein':
+      S.update((s) => {
+        S.ensureDay(s, date).protein.extra.splice(Number(el.dataset.i), 1);
+      });
+      break;
     case 'exportMd': {
       S.saveNow();
       const res = await shareOrDownload(dayFilename(date), markdownFor(date), 'text/markdown');
       if (res === 'downloaded') toast('Datei gespeichert');
+      document.getElementById('exportSheet')?.close();
       break;
     }
     case 'copyMd':
       S.saveNow();
       toast((await copyText(markdownFor(date))) ? 'Markdown kopiert' : 'Kopieren hat nicht geklappt');
+      document.getElementById('exportSheet')?.close();
       break;
     case 'theme':
-      S.update((s) => (s.settings.theme = val));
+      S.update((s) => {
+        s.settings.theme = val;
+      });
       applyTheme();
       break;
     case 'backup': {
@@ -860,7 +1123,9 @@ document.addEventListener('click', async (e) => {
       }
       break;
     case 'dismissInstall':
-      S.update((s) => (s.settings.installHintDismissed = true));
+      S.update((s) => {
+        s.settings.installHintDismissed = true;
+      });
       break;
     case 'reload':
       window.__swWaiting?.postMessage('skipWaiting');
@@ -873,18 +1138,52 @@ document.addEventListener('input', (e) => {
   const act = el.dataset?.act;
   if (!act) return;
   const { date, key } = el.dataset;
-  if (act === 'set') setLogValue(date, el.dataset.ex, Number(el.dataset.i), el.dataset.f, el.value);
-  else if (act === 'notes')
+  if (act === 'set') {
+    S.update(
+      (s) => {
+        const log = (S.ensureDay(s, date).logs[el.dataset.ex] ||= { sets: [], clean: true });
+        const i = Number(el.dataset.i);
+        while (log.sets.length <= i) log.sets.push({});
+        log.sets[i][el.dataset.f] = el.value.trim();
+      },
+      { quiet: true, debounce: true },
+    );
+    // Zähler "2/4" sofort mitziehen
+    const ex = findExercise(date, el.dataset.ex);
+    const counter = document.querySelector(`[data-count="${date}|${el.dataset.ex}"]`);
+    if (ex && counter) {
+      const sNow = exStatus(ex, S.dayData(date).logs?.[ex.id]);
+      counter.textContent = `${sNow.done}/${sNow.total}`;
+    }
+  } else if (act === 'notes') {
     S.update((s) => (S.ensureDay(s, date).notes = el.value), { quiet: true, debounce: true });
-  else if (act === 'diaryInput')
+  } else if (act === 'diaryInput') {
     S.update((s) => (S.ensureDay(s, date).diary[key] = el.value), { quiet: true, debounce: true });
+  } else if (act === 'mealGram') {
+    S.update((s) => (S.ensureDay(s, date).protein.g[el.dataset.item] = num(el.value) ?? 0), { quiet: true });
+    refreshProgress(date);
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.id === 'weightInput') saveWeight(todayISO());
 });
 
 document.addEventListener('change', async (e) => {
   const el = e.target;
-  if (el.dataset?.act === 'start' && /^\d{4}-\d{2}-\d{2}$/.test(el.value)) {
+  const act = el.dataset?.act;
+  if (act === 'start' && /^\d{4}-\d{2}-\d{2}$/.test(el.value)) {
     S.update((s) => (s.settings.start = el.value), { quiet: true });
     toast(`Woche 1 startet am ${P.longDate(el.value)}`);
+  }
+  if (act === 'time' && /^\d{2}:\d{2}$/.test(el.value)) {
+    S.update((s) => (s.settings.times = { ...(s.settings.times || {}), [el.dataset.key]: el.value }), { quiet: true });
+    toast('Trainingszeit gespeichert');
+  }
+  if (act === 'gameTime' && /^\d{2}:\d{2}$/.test(el.value)) {
+    S.update((s) => {
+      s.weeks[el.dataset.week] = { ...P.DEFAULT_WEEK_OPTIONS, ...(s.weeks[el.dataset.week] || {}), gameTime: el.value };
+    });
   }
   if (el.id === 'restoreFile' && el.files?.[0]) {
     try {
@@ -898,10 +1197,9 @@ document.addEventListener('change', async (e) => {
   }
 });
 
-// Eingaben sichern, bevor die App in den Hintergrund geht
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') S.saveNow();
-  else if (parseRoute().name === 'heute') render();
+  else if (['heute', 'ernaehrung'].includes(parseRoute().name)) render();
 });
 window.addEventListener('pagehide', () => S.saveNow());
 
@@ -919,7 +1217,7 @@ if ('serviceWorker' in navigator) {
           if (document.querySelector('.update-bar')) return;
           const bar = document.createElement('div');
           bar.className = 'update-bar';
-          bar.innerHTML = '<button class="btn signal small-btn" data-act="reload">Neue Version: jetzt laden</button>';
+          bar.innerHTML = '<button class="btn signal small-btn" data-act="reload">Neue Version laden</button>';
           document.body.appendChild(bar);
         };
         if (reg.waiting && navigator.serviceWorker.controller) showUpdate(reg.waiting);
@@ -941,7 +1239,6 @@ if ('serviceWorker' in navigator) {
   });
 }
 
-// Browser bitten, die Daten nicht automatisch zu löschen
 navigator.storage?.persist?.().catch(() => {});
 
 applyTheme();

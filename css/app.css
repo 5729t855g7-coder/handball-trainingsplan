@@ -177,7 +177,7 @@ p {
 
 .tabs-inner {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   width: 100%;
   max-width: 560px;
   height: var(--nav-h);
@@ -1063,9 +1063,21 @@ dialog.sheet::backdrop {
   border: 0;
   background: none;
   color: var(--muted);
-  font-size: 15px;
-  font-weight: 600;
-  min-height: 32px;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  flex: none;
+}
+
+.banner .close svg {
+  width: 18px;
+  height: 18px;
+}
+
+.banner {
+  align-items: center;
 }
 
 .toast {
@@ -1120,4 +1132,548 @@ dialog.sheet::backdrop {
     padding-left: 24px;
     padding-right: 24px;
   }
+}
+
+/* ---------- Version 1.1: kompakter, Tagesablauf, Ernährung ---------- */
+
+.top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.arc.compact {
+  max-width: 300px;
+  margin-top: 4px;
+}
+
+.arc.compact .wk {
+  font-size: clamp(80px, 24vw, 104px);
+}
+
+.arc.compact .phase-name {
+  font-size: 23px;
+  margin-top: 4px;
+}
+
+.arc-caption {
+  margin-top: 8px;
+}
+
+.block.tight {
+  margin-top: 20px;
+}
+
+/* Tagesablauf */
+
+.tl-group {
+  margin-top: 18px;
+}
+
+.tl-head {
+  font: 700 17px/1.2 var(--display);
+  color: var(--muted);
+  letter-spacing: 0.01em;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.tl-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.tl-item {
+  display: grid;
+  grid-template-columns: 48px 1fr auto;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.tl-item:last-child {
+  border-bottom: 0;
+}
+
+.tl-time {
+  font: 600 16px/1 var(--display);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  padding-top: 2px;
+}
+
+.tl-item .check {
+  min-height: 50px;
+  padding: 11px 0;
+  gap: 12px;
+}
+
+.tl-item .check-label {
+  font-size: 16px;
+  line-height: 1.3;
+}
+
+.tl-item .check-sub {
+  font-size: 13.5px;
+}
+
+.check-note {
+  display: block;
+  font-size: 13.5px;
+  color: var(--ink);
+  margin-top: 4px;
+  padding-left: 8px;
+  border-left: 2px solid var(--signal);
+}
+
+.tl-prot {
+  font: 600 15px/1 var(--display);
+  color: var(--muted);
+  padding-left: 6px;
+  white-space: nowrap;
+}
+
+.tl-item.next .tl-time {
+  color: var(--signal);
+  font-weight: 700;
+}
+
+.tl-item.next .box {
+  border-color: var(--signal);
+}
+
+.tl-item.is-session .tl-time {
+  color: var(--ink);
+}
+
+/* Tagesansicht-Reiter */
+
+.day-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.day-tabs .seg {
+  flex: 1;
+}
+
+/* Übungen aufklappbar */
+
+.ex {
+  padding: 0;
+  overflow: hidden;
+}
+
+.ex.warm {
+  padding: 14px 16px;
+}
+
+.ex-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 64px;
+  padding: 12px 14px 12px 16px;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.ex-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.ex-title {
+  display: block;
+  font: 700 19px/1.15 var(--display);
+}
+
+.ex-meta {
+  display: block;
+  margin-top: 3px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.ex-meta b {
+  color: var(--court);
+  font-weight: 650;
+  margin-left: 8px;
+  white-space: nowrap;
+}
+
+.ex-count {
+  font: 600 16px/1 var(--display);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ex-done {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--court);
+  display: grid;
+  place-items: center;
+}
+
+.ex-done svg {
+  width: 16px;
+  height: 16px;
+  color: var(--court-ink);
+}
+
+.chev svg {
+  width: 20px;
+  height: 20px;
+  color: var(--muted);
+  transition: transform 160ms;
+}
+
+.ex.open .chev svg {
+  transform: rotate(180deg);
+}
+
+.ex-body {
+  padding: 0 16px 16px;
+}
+
+.ex-body .ex-note {
+  margin-top: 0;
+}
+
+.ex.complete:not(.open) .ex-title {
+  color: var(--muted);
+}
+
+/* Formular-Kleinteile */
+
+.inline-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.input.time {
+  width: auto;
+  min-width: 120px;
+  padding: 8px 12px;
+  font: 600 18px var(--display);
+  font-variant-numeric: tabular-nums;
+}
+
+.input.short {
+  width: 110px;
+  text-align: center;
+}
+
+.times {
+  margin-top: 6px;
+}
+
+.time-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 15px;
+}
+
+.time-row:last-child {
+  border-bottom: 0;
+}
+
+/* Ernährung */
+
+.weight-entry {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.input.big {
+  font: 700 30px/1 var(--display);
+  height: 58px;
+  padding: 0 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.unit {
+  font: 600 20px var(--display);
+  color: var(--muted);
+}
+
+.status {
+  margin-top: 10px;
+  font-size: 15px;
+  padding-left: 10px;
+  border-left: 3px solid var(--line);
+}
+
+.status.ok {
+  border-left-color: var(--court);
+}
+
+.status.warn {
+  border-left-color: var(--signal);
+}
+
+.chart {
+  position: relative;
+  margin-top: 14px;
+  padding: 10px 8px 4px;
+  border-radius: var(--r-m);
+  background: var(--surface);
+  touch-action: pan-y;
+}
+
+.chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.chart .gl {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.chart .ax {
+  fill: var(--muted);
+  font: 600 11px var(--display);
+}
+
+.chart .band {
+  fill: var(--court-soft);
+  opacity: 0.8;
+}
+
+.chart .band-label {
+  fill: var(--muted);
+  font: 600 11px var(--display);
+}
+
+.chart .wline {
+  fill: none;
+  stroke: var(--court);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.chart .wdot {
+  fill: var(--court);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+.chart .cross {
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.chart .tip {
+  position: absolute;
+  top: 6px;
+  transform: translateX(-50%);
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.entries {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+
+.entries li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 15px;
+}
+
+.icon-btn.tiny {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+}
+
+.icon-btn.tiny svg {
+  width: 16px;
+  height: 16px;
+}
+
+.prot-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.prot-num {
+  font: 700 44px/1 var(--display);
+  font-variant-numeric: tabular-nums;
+}
+
+.prot-bar {
+  position: relative;
+  height: 10px;
+  margin-top: 10px;
+  border-radius: 6px;
+  background: var(--surface-2);
+}
+
+.prot-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 6px;
+  width: calc(var(--p, 0) * 100%);
+  background: var(--court);
+  transition: width 240ms ease-out;
+}
+
+.prot-bar i {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  background: var(--ink);
+  border-radius: 1px;
+}
+
+.chip.on {
+  background: var(--surface-2);
+  border-color: var(--surface-2);
+}
+
+.chip svg {
+  width: 14px;
+  height: 14px;
+}
+
+.meals {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.meal {
+  display: grid;
+  grid-template-columns: 48px 1fr auto;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.meal .check {
+  min-height: 52px;
+  padding: 11px 0;
+  gap: 12px;
+}
+
+.meal .check-label {
+  font-size: 16px;
+  line-height: 1.3;
+}
+
+.meal .check-sub {
+  font-size: 13.5px;
+}
+
+.gram {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font: 600 15px var(--display);
+}
+
+.gram input {
+  width: 48px;
+  height: 38px;
+  border-radius: 8px;
+  border: 1.5px solid transparent;
+  background: var(--surface-2);
+  text-align: center;
+  font: 700 17px var(--display);
+}
+
+.gram input:focus {
+  outline: none;
+  border-color: var(--court);
+}
+
+.goals {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1px;
+  margin: 12px 0 0;
+  border-radius: var(--r-m);
+  overflow: hidden;
+  background: var(--line);
+}
+
+.goals div {
+  padding: 12px 14px;
+  background: var(--surface);
+}
+
+.goals dt {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.goals dd {
+  margin: 2px 0 0;
+  font: 700 24px/1.05 var(--display);
+}
+
+.goals dd small {
+  display: block;
+  font: 500 12.5px/1.3 var(--body);
+  color: var(--muted);
+  margin-top: 3px;
+}
+
+.rules {
+  margin: 14px 0 0;
+  padding-left: 18px;
+  font-size: 15px;
+}
+
+.rules li + li {
+  margin-top: 6px;
+}
+
+.session {
+  margin-top: 26px;
+}
+
+.coach-box {
+  margin-top: 14px;
 }

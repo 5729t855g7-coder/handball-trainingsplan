@@ -6,7 +6,8 @@ Mein 8-Wochen-Trainingsplan für Handball (Außen) mit Fokus auf **Sprungkraft u
 
 ## Funktionen
 
-- **Heute:** aktuelle Woche (1–8), Phase (Grundlage, Kraft, Power, Zuspitzen) und eine Checkliste mit allem, was heute dran ist: Einheiten, Ernährung, Schlaf.
+- **Heute:** aktuelle Woche (1–8), Phase und der Tagesablauf mit Uhrzeiten: Mahlzeiten, Training, Schlaf, nach Tageszeiten sortiert.
+- **Ernährung:** Gewicht eintragen mit Verlaufsdiagramm und Zielbereich, Mahlzeiten-Plan mit Uhrzeiten, Protein mitzählen, Ziele und Regeln.
 - **Woche anpassen:** Spiel am Samstag, Spiel am Sonntag oder kein Spiel, dazu „Stressige Woche“, „Bouldern am Dienstag“ und „Gym B am Freitag“. Die Woche passt sich nach den Regeln aus dem Plan an.
 - **Plan:** Kalender mit allen 56 Tagen. Ein Tipp auf einen Tag öffnet die Tagesansicht mit Übungen, Sätzen, Wiederholungen, Pausen und Ziel-RPE für genau diese Woche.
 - **Tracking:** Gewicht, Wiederholungen und RPE pro Satz eintragen.
@@ -33,6 +34,7 @@ Tipp: Ab und zu in den Einstellungen ein Backup speichern, zum Beispiel in iClou
 | Datei | Was drin ist |
 |---|---|
 | `js/plan.js` | Der komplette Plan: Phasen, Übungen, Vorgaben pro Woche und die Regeln für die Wochen-Anpassung |
+| `js/tagesablauf.js` | Der Tagesablauf mit Uhrzeiten: Mahlzeiten, Training und Schlaf, berechnet aus den Trainingszeiten |
 | `js/coach.js` | Die Regeln für die Gewichtsvorschläge |
 | `js/store.js` | Speichern und Laden (localStorage), Backup |
 | `js/export.js` | Markdown-Export für Obsidian |
@@ -41,7 +43,7 @@ Tipp: Ab und zu in den Einstellungen ein Backup speichern, zum Beispiel in iClou
 | `sw.js` | Service Worker für den Offline-Betrieb |
 | `manifest.webmanifest` | Name, Farben und Icons für den Home-Bildschirm |
 
-Den Plan ändern: in `js/plan.js` die Vorgabe in `EXERCISES` anpassen, zum Beispiel `{ sets: 3, reps: 6, rpe: 7 }`. Danach in `sw.js` die Versionsnummer erhöhen (`htp-1.0.1`), damit das Handy die neue Version lädt.
+Den Plan ändern: in `js/plan.js` die Vorgabe in `EXERCISES` anpassen, zum Beispiel `{ sets: 3, reps: 6, rpe: 7 }`. Danach in `sw.js` die Versionsnummer erhöhen (`htp-1.1.1`), damit das Handy die neue Version lädt.
 
 ## Lokal ausprobieren
 

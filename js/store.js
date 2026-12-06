@@ -9,9 +9,10 @@ const VERSION = 1;
 function fresh() {
   return {
     version: VERSION,
-    settings: { start: DEFAULT_START, theme: 'system', installHintDismissed: false },
-    weeks: {}, // { [woche]: { game, stress, boulderTue, gymBFri } }
-    days: {}, // { [datum]: { done, logs, notes, diary, coach } }
+    settings: { start: DEFAULT_START, theme: 'system', installHintDismissed: false, times: {} },
+    weeks: {}, // { [woche]: { game, gameTime, stress, boulderTue, gymBFri } }
+    days: {}, // { [datum]: { done, logs, notes, diary, coach, protein: { g, extra } } }
+    weights: {}, // { [datum]: kg }
     suggestions: {}, // { 'woche|übung': { kg, from, reason, status, srcDate } }
   };
 }
@@ -29,15 +30,22 @@ function load() {
 function migrate(data) {
   const base = fresh();
   if (!data || typeof data !== 'object') return base;
-  return {
+  const out = {
     ...base,
     ...data,
-    settings: { ...base.settings, ...(data.settings || {}) },
+    settings: { ...base.settings, ...(data.settings || {}), times: { ...(data.settings?.times || {}) } },
     weeks: data.weeks || {},
     days: data.days || {},
+    weights: data.weights || {},
     suggestions: data.suggestions || {},
     version: VERSION,
   };
+  // Alte Version: Gewicht stand im Tagebuch
+  for (const [date, d] of Object.entries(out.days)) {
+    if (d?.diary?.weight && !out.weights[date]) out.weights[date] = d.diary.weight;
+    if (d?.diary) delete d.diary.weight;
+  }
+  return out;
 }
 
 let state = load();
@@ -78,7 +86,7 @@ export function subscribe(fn) {
 }
 
 export function dayData(date) {
-  return state.days[date] || { done: {}, logs: {}, notes: '', diary: {}, coach: null };
+  return state.days[date] || { done: {}, logs: {}, notes: '', diary: {}, coach: null, protein: { g: {}, extra: [] } };
 }
 
 export function ensureDay(s, date) {
@@ -87,7 +95,28 @@ export function ensureDay(s, date) {
   d.done ||= {};
   d.logs ||= {};
   d.diary ||= {};
+  d.protein ||= { g: {}, extra: [] };
+  d.protein.g ||= {};
+  d.protein.extra ||= [];
   return d;
+}
+
+// Protein des Tages: abgehakte Mahlzeiten (mit deiner Grammzahl) plus Extras
+export function proteinFor(plan) {
+  const d = dayData(plan.date);
+  const g = d.protein?.g || {};
+  const fromMeals = plan.timeline
+    .filter((i) => i.kind === 'food' && d.done?.[i.id])
+    .reduce((sum, i) => sum + (Number(g[i.id] ?? i.protein) || 0), 0);
+  const extra = (d.protein?.extra || []).reduce((a, b) => a + (Number(b) || 0), 0);
+  return fromMeals + extra;
+}
+
+export function weightList() {
+  return Object.entries(state.weights)
+    .map(([date, kg]) => [date, Number(String(kg).replace(',', '.'))])
+    .filter(([, kg]) => Number.isFinite(kg) && kg > 0)
+    .sort(([a], [b]) => (a < b ? -1 : 1));
 }
 
 export function weekOptions(week) {

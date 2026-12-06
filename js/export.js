@@ -2,6 +2,7 @@
 
 import { longDate, prescriptionParts, EXERCISES } from './plan.js';
 import { fmtKg } from './coach.js';
+import { groupBySlot } from './tagesablauf.js';
 
 const MOOD = ['', 'sehr schlecht', 'schlecht', 'okay', 'gut', 'sehr gut'];
 const PAIN = { ok: 'ok', leicht: 'leicht', schmerz: 'Schmerz' };
@@ -14,7 +15,8 @@ export function dayFilename(date) {
   return `${date} Training.md`;
 }
 
-export function dayMarkdown(plan, data, incoming = []) {
+// extra = { weight, protein }
+export function dayMarkdown(plan, data, incoming = [], extra = {}) {
   const done = data.done || {};
   const lines = [];
   const sessions = plan.sessions.filter((s) => s.type !== 'rest' && s.type !== 'free');
@@ -31,7 +33,8 @@ export function dayMarkdown(plan, data, incoming = []) {
   if (data.diary?.mood) lines.push(`stimmung: ${data.diary.mood}`);
   if (data.diary?.sleepQ) lines.push(`schlafqualitaet: ${data.diary.sleepQ}`);
   if (data.diary?.sleepH) lines.push(`schlafstunden: ${String(data.diary.sleepH).replace(',', '.')}`);
-  if (data.diary?.weight) lines.push(`gewicht: ${String(data.diary.weight).replace(',', '.')}`);
+  if (extra.weight) lines.push(`gewicht: ${String(extra.weight).replace(',', '.')}`);
+  if (extra.protein) lines.push(`protein: ${extra.protein}`);
   lines.push('tags:');
   lines.push('  - handball');
   lines.push('  - training');
@@ -40,10 +43,26 @@ export function dayMarkdown(plan, data, incoming = []) {
   lines.push(`# ${longDate(plan.date)}: Woche ${plan.week}, ${plan.phase.name}`);
   lines.push('');
 
-  lines.push('## Checkliste');
+  lines.push('## Tagesablauf');
   lines.push('');
-  for (const i of plan.checklist) lines.push(`- [${done[i.id] ? 'x' : ' '}] ${i.label}${i.optional ? ' (optional)' : ''}`);
-  lines.push('');
+  const g = data.protein?.g || {};
+  for (const group of groupBySlot(plan.timeline)) {
+    lines.push(`### ${group.label}`);
+    lines.push('');
+    for (const i of group.items) {
+      const grams = i.kind === 'food' && (g[i.id] ?? i.protein) ? `, ${g[i.id] ?? i.protein} g Protein` : '';
+      const sub = i.sub ? ` (${i.sub}${grams})` : grams ? ` (${grams.slice(2)})` : '';
+      lines.push(`- [${done[i.id] ? 'x' : ' '}] ${i.timeText ? i.timeText + ' ' : ''}${i.label}${sub}${i.optional ? ', optional' : ''}`);
+    }
+    lines.push('');
+  }
+  if (extra.protein || extra.weight) {
+    lines.push('## Ernährung');
+    lines.push('');
+    if (extra.protein) lines.push(`- Protein: ${extra.protein} g (Ziel 110–150 g)`);
+    if (extra.weight) lines.push(`- Gewicht: ${extra.weight} kg`);
+    lines.push('');
+  }
 
   for (const s of plan.sessions) {
     lines.push(`## ${s.title}`);
@@ -119,7 +138,6 @@ export function dayMarkdown(plan, data, incoming = []) {
   if (d.mood) diaryLines.push(`- Stimmung: ${d.mood}/5 (${MOOD[d.mood]})`);
   if (d.sleepQ || d.sleepH)
     diaryLines.push(`- Schlaf: ${[d.sleepQ ? `Qualität ${d.sleepQ}/5` : '', d.sleepH ? `${d.sleepH} h` : ''].filter(Boolean).join(', ')}`);
-  if (d.weight) diaryLines.push(`- Gewicht: ${d.weight} kg`);
   if (d.soreness) diaryLines.push(`- Muskelkater: ${SORE[d.soreness]}`);
   const pains = [
     ['Knie', d.knee],

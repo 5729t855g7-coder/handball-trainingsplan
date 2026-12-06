@@ -1,7 +1,7 @@
 // Service Worker: speichert alle Dateien der App, damit sie offline im Gym funktioniert.
 // Bei jeder Änderung an der App die Versionsnummer erhöhen, dann lädt das Handy die neue Version.
 
-const VERSION = 'htp-1.0.0';
+const VERSION = 'htp-1.1.0';
 
 const ASSETS = [
   './',
@@ -13,6 +13,7 @@ const ASSETS = [
   './js/coach.js',
   './js/store.js',
   './js/export.js',
+  './js/tagesablauf.js',
   './fonts/barlow-condensed-latin-600-normal.woff2',
   './fonts/barlow-condensed-latin-700-normal.woff2',
   './icons/icon-192.png',

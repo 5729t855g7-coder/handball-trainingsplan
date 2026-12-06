@@ -1,6 +1,8 @@
 // Plan-Daten und Wochenlogik.
 // Alles hier ist reines JavaScript ohne Browser-Funktionen, damit es sich auch in Node testen lässt.
 
+import { buildTimeline } from './tagesablauf.js';
+
 export const DEFAULT_START = '2026-12-07'; // Montag von Woche 1
 export const WEEKS = 8;
 
@@ -417,49 +419,15 @@ export function sessionsFor(week, dow, opts = DEFAULT_WEEK_OPTIONS) {
   return list;
 }
 
-// ---------- Tages-Checkliste ----------
-
-const TRAINING_TYPES = new Set(['handball', 'gymA', 'gymB', 'boulder', 'boulderLight', 'game']);
-
-export function checklistFor(week, dow, sessions) {
-  const items = [];
-  for (const s of sessions) {
-    if (s.type === 'rest' || s.type === 'free') continue;
-    items.push({ id: `s-${s.id}`, label: s.title, kind: 'session', sessionId: s.id, optional: !!s.optional });
-  }
-  const isGame = sessions.some((s) => s.type === 'game');
-  const isTraining = sessions.some((s) => TRAINING_TYPES.has(s.type));
-
-  if (dow === 0) items.push({ id: 'b-weigh', label: 'Wiegen: morgens vor dem Frühstück', kind: 'body' });
-
-  items.push({ id: 'n-protein', label: 'Protein: 110–150 g, verteilt auf 4–5 Mahlzeiten', kind: 'food' });
-  if (isGame) {
-    items.push({ id: 'n-game-3h', label: '3 h vor dem Spiel: viele Kohlenhydrate, wenig Fett', kind: 'food' });
-    items.push({ id: 'n-game-1h', label: '1 h vor dem Spiel: eine Banane', kind: 'food' });
-    items.push({ id: 'n-game-half', label: 'Halbzeit: Wasser oder Schorle', kind: 'food' });
-    items.push({ id: 'n-post', label: 'Nach dem Spiel: Protein plus Kohlenhydrate', kind: 'food' });
-  } else if (isTraining) {
-    items.push({ id: 'n-pre', label: '2–3 h vor dem Training: richtige Mahlzeit, viele Kohlenhydrate', kind: 'food' });
-    if (dow === 2) items.push({ id: 'n-wed', label: 'In den Trainingspausen: Saftschorle und eine Banane', kind: 'food' });
-    items.push({ id: 'n-post', label: 'Nach dem Training (1–2 h): Protein plus Kohlenhydrate', kind: 'food' });
-  }
-  items.push({
-    id: 'n-drink',
-    label: isTraining ? 'Trinken: über den Tag plus ca. 0,5 l pro Trainingsstunde' : 'Trinken: über den Tag verteilt (Urin hellgelb)',
-    kind: 'food',
-  });
-  items.push({ id: 'n-quark', label: 'Vor dem Schlafen: Quark oder Skyr', kind: 'food' });
-  items.push({ id: 'z-sleep', label: '8–10 Stunden Schlaf', kind: 'sleep' });
-  return items;
-}
-
 // ---------- Kompletter Tag ----------
 
-export function dayPlan(iso, start = DEFAULT_START, weekOptions = {}) {
+// times = Trainingszeiten aus den Einstellungen (für den Tagesablauf mit Uhrzeiten)
+export function dayPlan(iso, start = DEFAULT_START, weekOptions = {}, times = {}) {
   const loc = locate(iso, start);
   if (!loc) return null;
   const opts = { ...DEFAULT_WEEK_OPTIONS, ...(weekOptions[loc.week] || {}) };
   const sessions = sessionsFor(loc.week, loc.dow, opts);
+  const timeline = buildTimeline(sessions, loc.dow, opts, times);
   return {
     date: iso,
     week: loc.week,
@@ -467,7 +435,8 @@ export function dayPlan(iso, start = DEFAULT_START, weekOptions = {}) {
     phase: phaseOf(loc.week),
     options: opts,
     sessions,
-    checklist: checklistFor(loc.week, loc.dow, sessions),
+    timeline,
+    checklist: timeline, // jeder Eintrag im Tagesablauf ist abhakbar
   };
 }
 

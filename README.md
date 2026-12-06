@@ -1,6 +1,6 @@
 # Handball-Trainingsplan (PWA)
 
-Mein 8-Wochen-Trainingsplan für Handball (Außen) mit Fokus auf **Sprungkraft und Wurfkraft** als App fürs Handy.
+Mein Handball-Training (Außen) mit Fokus auf **Sprungkraft und Wurfkraft** als App fürs Handy. Läuft ohne Ende: ein Grundplan, der immer weiter steigert, und **Ziele** (Trainingsblöcke mit fester Dauer), die ich von Claude schreiben lasse und in die App lade.
 
 **App öffnen:** https://5729t855g7-coder.github.io/handball-trainingsplan/
 
@@ -9,7 +9,8 @@ Mein 8-Wochen-Trainingsplan für Handball (Außen) mit Fokus auf **Sprungkraft u
 - **Heute:** aktuelle Woche (1–8), Phase und der Tagesablauf mit Uhrzeiten: Mahlzeiten, Training, Schlaf, nach Tageszeiten sortiert.
 - **Ernährung:** Gewicht eintragen mit Verlaufsdiagramm und Zielbereich, Mahlzeiten-Plan mit Uhrzeiten, Protein mitzählen, Ziele und Regeln.
 - **Woche anpassen:** Spiel am Samstag, Spiel am Sonntag oder kein Spiel, dazu „Stressige Woche“, „Bouldern am Dienstag“ und „Gym B am Freitag“. Die Woche passt sich nach den Regeln aus dem Plan an.
-- **Plan:** Kalender mit allen 56 Tagen. Ein Tipp auf einen Tag öffnet die Tagesansicht mit Übungen, Sätzen, Wiederholungen, Pausen und Ziel-RPE für genau diese Woche.
+- **Ziele und Grundplan:** Ein Ziel (z. B. die 8 Wochen „Topform“) ersetzt für seine Dauer den Grundplan. Danach läuft der Grundplan weiter (3 Wochen steigern, 1 Woche leichter). Neues Ziel: Anfrage für Claude kopieren, Antwort einfügen, prüfen, starten. Format: [PLAN-FORMAT.md](PLAN-FORMAT.md).
+- **Plan:** durchlaufender Kalender nach Kalenderwochen. Ein Tipp auf einen Tag öffnet die Tagesansicht mit Übungen, Sätzen, Wiederholungen, Pausen und Ziel-RPE für genau diese Woche.
 - **Tracking:** Gewicht, Wiederholungen und RPE pro Satz eintragen.
 - **Coach:** „Training auswerten & nächste Woche planen“ prüft die Werte nach den Plan-Regeln und schlägt die Gewichte für die nächste Gym-A-Einheit vor. Übernommen wird erst nach Bestätigung.
 - **Tagebuch:** Stimmung, Schlaf, Gewicht, Muskelkater und Schmerz-Check (Knie, Ferse, Schulter) plus Notizen.
@@ -33,7 +34,9 @@ Tipp: Ab und zu in den Einstellungen ein Backup speichern, zum Beispiel in iClou
 
 | Datei | Was drin ist |
 |---|---|
-| `js/plan.js` | Der komplette Plan: Phasen, Übungen, Vorgaben pro Woche und die Regeln für die Wochen-Anpassung |
+| `js/plaene.js` | Die eingebauten Pläne: Ziel „Topform“ (8 Wochen) und der Grundplan |
+| `js/plan.js` | Welcher Plan wann gilt, Prüfen von importierten Plänen, Einheiten pro Tag, Wochen-Anpassung |
+| `js/vorlage.js` | Die Anfrage für Claude mit deinem Stand und dem Plan-Format |
 | `js/tagesablauf.js` | Der Tagesablauf mit Uhrzeiten: Mahlzeiten, Training und Schlaf, berechnet aus den Trainingszeiten |
 | `js/coach.js` | Die Regeln für die Gewichtsvorschläge |
 | `js/store.js` | Speichern und Laden (localStorage), Backup |
@@ -43,7 +46,7 @@ Tipp: Ab und zu in den Einstellungen ein Backup speichern, zum Beispiel in iClou
 | `sw.js` | Service Worker für den Offline-Betrieb |
 | `manifest.webmanifest` | Name, Farben und Icons für den Home-Bildschirm |
 
-Den Plan ändern: in `js/plan.js` die Vorgabe in `EXERCISES` anpassen, zum Beispiel `{ sets: 3, reps: 6, rpe: 7 }`. Danach in `sw.js` die Versionsnummer erhöhen (`htp-1.1.1`), damit das Handy die neue Version lädt.
+Neue Ziele kommen über die App (Import). Den Grundplan änderst du in `js/plaene.js`. Danach in `sw.js` die Versionsnummer erhöhen (z. B. `htp-1.2.1`), damit das Handy die neue Version lädt.
 
 ## Lokal ausprobieren
 

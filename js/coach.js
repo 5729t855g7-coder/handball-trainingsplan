@@ -6,8 +6,6 @@
 // Ergänzung für Phasenwechsel (z. B. 3 × 6 → 4 × 4): Aus dem besten Satz wird geschätzt,
 // wie viel du einmal schaffen würdest (e1RM), und daraus das Gewicht für das neue Schema berechnet.
 
-import { EXERCISES, prescriptionFor } from './plan.js';
-
 export const DEFAULT_TARGET_RPE = 8;
 
 export function parseNum(v) {
@@ -36,15 +34,13 @@ export function fmtKg(x) {
   return (Math.round(x * 100) / 100).toLocaleString('de-DE', { maximumFractionDigits: 2 });
 }
 
+// ex = Übung mit track und progression, p = Vorgabe heute, next = Vorgabe in der nächsten Einheit
 // log = { sets: [{kg, reps, rpe}], clean: true }
-export function evaluateExercise(exId, week, log, nextWeek) {
-  const ex = EXERCISES[exId];
-  const p = prescriptionFor(exId, week);
-  const next = nextWeek ? prescriptionFor(exId, nextWeek) : null;
-  const base = { exId, name: ex?.name || exId };
+export function evaluateExercise(ex, p, log, next) {
+  const base = { exId: ex?.id, name: ex?.name || ex?.id };
 
   if (!ex || ex.track !== 'kg' || !ex.progression || !p) return null;
-  if (!next) return { ...base, status: 'none', reason: 'In der nächsten Woche gibt es diese Übung nicht mehr.' };
+  if (!next) return { ...base, status: 'none', reason: 'In der nächsten Einheit gibt es diese Übung nicht.' };
 
   const sets = (log?.sets || [])
     .map((s) => ({ kg: parseNum(s.kg), reps: parseNum(s.reps), rpe: parseNum(s.rpe) }))
@@ -113,11 +109,13 @@ export function evaluateExercise(exId, week, log, nextWeek) {
   return { ...base, status, from: current, to, reason, nextSets: next.sets, nextReps: next.reps, nextRpe: next.rpe || null };
 }
 
-// Wertet alle Übungen einer Einheit aus
-export function evaluateSession(session, week, logs) {
+// Wertet alle Übungen einer Einheit aus. nextSession = dieselbe Einheit in der nächsten Woche
+// (kann aus einem anderen Plan stammen, z. B. Grundplan nach dem Ziel)
+export function evaluateSession(session, logs, nextSession) {
   const results = [];
   for (const ex of session.exercises || []) {
-    const r = evaluateExercise(ex.id, week, logs?.[ex.id], week < 8 ? week + 1 : null);
+    const next = nextSession?.exercises?.find((e) => e.id === ex.id)?.p || null;
+    const r = evaluateExercise(ex, ex.p, logs?.[ex.id], next);
     if (r) results.push(r);
   }
   return results;

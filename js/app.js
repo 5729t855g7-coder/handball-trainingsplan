@@ -1,4 +1,4 @@
-// Oberfläche: Heute, Plan, Ernährung, Mehr (Einstellungen) und die Tagesansicht.
+// Oberfläche: Heute, Plan (mit Zielen), Ernährung, Mehr (Einstellungen) und die Tagesansicht.
 // Aufbau: render() zeichnet die aktuelle Ansicht als HTML, Klicks laufen zentral über data-act.
 
 import * as P from './plan.js';
@@ -6,6 +6,7 @@ import * as C from './coach.js';
 import * as S from './store.js';
 import { groupBySlot, DEFAULT_TIMES, TIME_LABELS } from './tagesablauf.js';
 import { dayMarkdown, dayFilename } from './export.js';
+import { buildClaudePrompt } from './vorlage.js';
 
 const $app = document.getElementById('app');
 const $tabs = document.getElementById('tabs');
@@ -16,9 +17,16 @@ const ui = {
   openEx: new Set(), // aufgeklappte Übungen
   exInit: new Set(), // Tage, für die schon die erste offene Übung aufgeklappt wurde
   daySeg: {}, // gewählter Reiter pro Tag
-  sheetWeek: null,
+  sheetWeek: null, // Montag-Datum der Woche im Wochen-Fenster
+  zielSheet: false, // Fenster "Neues Ziel" offen
+  planText: '', // eingefügter Plan im Fenster
+  pendingPlan: null, // geprüfter Plan, bereit zum Starten
+  pendingStart: null,
+  planErrors: null,
+  calOffset: 0, // Kalender verschieben (in Wochen)
   arcAnimated: false,
   confirmReset: false,
+  confirmEnd: false,
 };
 
 // ---------- Hilfen ----------
@@ -28,10 +36,9 @@ const esc = (s) =>
 
 const todayISO = () => P.toISO(new Date());
 const st = () => S.getState();
-const start = () => st().settings.start || P.DEFAULT_START;
 const times = () => ({ ...DEFAULT_TIMES, ...(st().settings.times || {}) });
-const planFor = (date) => P.dayPlan(date, start(), st().weeks, times());
-const sugKey = (week, exId) => `${week}|${exId}`;
+const planFor = (date) => P.dayPlan(date, S.cfg());
+const sugKey = (weekKey, exId) => `${weekKey}|${exId}`;
 const num = (v) => {
   const n = Number(String(v ?? '').replace(',', '.'));
   return String(v ?? '').trim() !== '' && Number.isFinite(n) ? n : null;
@@ -117,6 +124,7 @@ function render({ keepScroll = true } = {}) {
 
 function afterRender() {
   if (ui.sheetWeek) openWeekSheet(ui.sheetWeek);
+  if (ui.zielSheet) openZielSheet();
   $app.querySelectorAll('details[data-key]').forEach((d) =>
     d.addEventListener('toggle', () => {
       if (d.open) ui.openDetails.add(d.dataset.key);
@@ -128,6 +136,7 @@ function afterRender() {
 
 window.addEventListener('hashchange', () => {
   ui.confirmReset = false;
+  ui.confirmEnd = false;
   const r = parseRoute();
   if (r.name === 'tag' && r.focus) ui.daySeg[r.date] = 'training';
   render({ keepScroll: false });
@@ -138,16 +147,18 @@ window.addEventListener('hashchange', () => {
 });
 
 // ---------- 9-Meter-Bogen ----------
+// Ein Strich pro Tag des aktuellen Ziels (oder der 4-Wochen-Welle im Grundplan), Lücken zwischen den Phasen.
 
-function arcSvg(todayDate) {
+function arcSvg(ctx, todayDate) {
   const cx = 160;
   const cy = 166;
   const r = 146;
-  const gap = 5;
-  const slots = 56;
-  const phaseStarts = new Set([14, 35, 49]);
-  const slotDeg = (180 - gap * 3) / slots;
-  const dashDeg = slotDeg * 0.5;
+  const slots = ctx.weeks * 7;
+  const phaseStarts = new Set(ctx.plan.phases.slice(1).map((p) => (Math.min(...p.weeks) - 1) * 7));
+  const gap = phaseStarts.size ? Math.min(5, 15 / phaseStarts.size) : 0;
+  const slotDeg = (180 - gap * phaseStarts.size) / slots;
+  const dashDeg = slotDeg * (slots > 40 ? 0.5 : 0.62);
+  const width = slots > 40 ? 8 : 11;
   const pt = (deg) => {
     const a = (deg * Math.PI) / 180;
     return `${(cx + r * Math.cos(a)).toFixed(2)} ${(cy - r * Math.sin(a)).toFixed(2)}`;
@@ -158,18 +169,18 @@ function arcSvg(todayDate) {
     if (phaseStarts.has(i)) angle -= gap;
     const a0 = angle - (slotDeg - dashDeg) / 2;
     const a1 = a0 - dashDeg;
-    const date = P.addDays(start(), i);
-    const prog = dayProgress(date);
+    const date = P.addDays(ctx.start, i);
+    const prog = date <= todayDate || S.getState().days[date] ? dayProgress(date) : null;
     let cls = 'dash';
     if (prog && prog.ratio >= 1) cls += ' done';
     else if (prog && prog.ratio > 0) cls += ' partial';
     if (date === todayDate) cls += ' today';
-    paths += `<path class="${cls}" style="--i:${i}" d="M ${pt(a0)} A ${r} ${r} 0 0 1 ${pt(a1)}"/>`;
+    paths += `<path class="${cls}" style="--i:${i};stroke-width:${date === todayDate ? width + 5 : width}px" d="M ${pt(a0)} A ${r} ${r} 0 0 1 ${pt(a1)}"/>`;
     angle -= slotDeg;
   }
   const half = (r / 9) * 1.5;
   const goal = `<path class="goal" d="M 4 ${cy} H ${cx - half} M ${cx + half} ${cy} H 316 M ${cx - half} ${cy} v 8 h ${half * 2} v -8"/>`;
-  return `<svg viewBox="0 0 320 178" role="img" aria-label="Fortschritt über 56 Tage als gestrichelte 9-Meter-Linie">${goal}${paths}</svg>`;
+  return `<svg viewBox="0 0 320 178" role="img" aria-label="Fortschritt: ein Strich pro Tag als gestrichelte 9-Meter-Linie">${goal}${paths}</svg>`;
 }
 
 // ---------- Bausteine ----------
@@ -242,6 +253,7 @@ function weekHint(o) {
 }
 
 function weekControls(week) {
+  // week = Montag-Datum der Woche
   const o = S.weekOptions(week);
   const seg = ['sa', 'so', 'none']
     .map(
@@ -279,10 +291,10 @@ const weekSheetDialog = () => `<dialog class="sheet" id="weekSheet" aria-labelle
 function openWeekSheet(week) {
   const dlg = document.getElementById('weekSheet');
   if (!dlg) return;
-  const ph = P.phaseOf(week);
-  dlg.innerHTML = `<div class="row spread"><h2 id="weekSheetTitle">Woche ${week}: ${esc(ph.name)}</h2>
+  const ctx = P.context(week, S.cfg());
+  dlg.innerHTML = `<div class="row spread"><h2 id="weekSheetTitle">KW ${P.isoWeek(week)}: ${esc(ctx.phase.name)}</h2>
     <button class="btn ghost small-btn" data-act="closeSheet">Fertig</button></div>
-    <p class="muted small" style="margin-top:4px">${esc(P.longDate(P.dateOf(week, 0, start())))} bis ${esc(P.longDate(P.dateOf(week, 6, start())))}</p>
+    <p class="muted small" style="margin-top:4px">${esc(P.longDate(week))} bis ${esc(P.longDate(P.addDays(week, 6)))}. ${esc(ctx.plan.name)}, Woche ${ctx.week} von ${ctx.weeks}.</p>
     ${weekControls(week)}`;
   if (!dlg.open) dlg.showModal();
   dlg.onclose = () => {
@@ -297,46 +309,36 @@ function openWeekSheet(week) {
 
 function viewToday() {
   const t = todayISO();
-  const s0 = start();
-  const loc = P.locate(t, s0);
+  const plan = planFor(t);
+  const ctx = plan.ctx;
   const animate = !ui.arcAnimated;
   ui.arcAnimated = true;
+  const dayNo = P.daysBetween(ctx.start, t) + 1;
+  const upcoming = P.upcomingZiel(t, st().ziele);
 
-  if (!loc) {
-    const before = P.daysBetween(t, s0) > 0;
-    let html = `<div class="top-row"><p class="today-date">${esc(P.longDate(t))}</p>${
-      before ? `<button class="open-btn" data-act="weekSheet" data-week="1">Woche 1 anpassen</button>` : ''
-    }</div>`;
-    if (before) {
-      const n = P.daysBetween(t, s0);
-      html += `<div class="arc compact ${animate ? 'animate' : ''}">${arcSvg(t)}
-        <div class="arc-center"><div class="phase-name">Start in ${n} ${n === 1 ? 'Tag' : 'Tagen'}</div></div></div>
-        <p class="arc-caption">Woche 1 beginnt am ${esc(P.longDate(s0))}</p>${installBanner()}
-        <section class="block"><h2>Erster Tag</h2>${timelineHtml(planFor(s0), { openLinks: true })}</section>`;
-      return html + weekSheetDialog();
-    }
-    const doneDays = Array.from({ length: 56 }, (_, i) => dayProgress(P.addDays(s0, i))).filter((p) => p && p.ratio >= 1).length;
-    return (
-      html +
-      `<div class="arc compact">${arcSvg(t)}<div class="arc-center"><div class="phase-name">Plan geschafft</div></div></div>
-      <p class="arc-caption">${doneDays} von 56 Tagen komplett abgehakt</p>
-      <div class="btn-row" style="justify-content:center"><a class="btn" href="#/plan">Zum Plan</a><a class="btn ghost" href="#/einstellungen">Neues Startdatum</a></div>`
-    );
-  }
-
-  const plan = planFor(t);
-  const dayNo = P.daysBetween(s0, t) + 1;
   let html = `<div class="top-row"><p class="today-date">${esc(P.longDate(t))}</p>
-      <button class="open-btn" data-act="weekSheet" data-week="${plan.week}">Woche anpassen</button></div>
-    <div class="arc compact ${animate ? 'animate' : ''}">${arcSvg(t)}
-      <div class="arc-center"><div class="wk" aria-label="Woche ${plan.week} von 8">${plan.week}<small>/8</small></div>
-      <div class="phase-name">${esc(plan.phase.name)}</div></div></div>
-    <p class="arc-caption">Tag ${dayNo} von 56</p>`;
+      <button class="open-btn" data-act="weekSheet" data-week="${plan.weekKey}">Woche anpassen</button></div>
+    <div class="arc compact ${animate ? 'animate' : ''}">${arcSvg(ctx, t)}
+      <div class="arc-center"><div class="wk" aria-label="Woche ${ctx.week} von ${ctx.weeks}">${ctx.week}<small>/${ctx.weeks}</small></div>
+      <div class="phase-name">${esc(ctx.phase.name)}</div></div></div>
+    <p class="arc-caption">${esc(ctx.plan.name)}<span>Tag ${dayNo} von ${ctx.weeks * 7}</span></p>`;
   html += installBanner();
+
+  if (upcoming && P.daysBetween(t, upcoming.start) <= 7) {
+    const n = P.daysBetween(t, upcoming.start);
+    html += `<div class="banner"><p><strong>${esc(P.planJsonOf(upcoming).name)}</strong> startet ${n === 1 ? 'morgen' : `in ${n} Tagen`}.</p>
+      <a class="open-btn" href="#/plan">Ansehen</a></div>`;
+  } else if (ctx.kind === 'grund') {
+    html += `<div class="banner"><p>Kein Ziel aktiv, der Grundplan läuft.</p><button class="open-btn" data-act="newZiel">Neues Ziel</button></div>`;
+  } else if (P.daysBetween(t, ctx.end) <= 7) {
+    const n = P.daysBetween(t, ctx.end);
+    html += `<div class="banner"><p>Dein Ziel endet ${n === 1 ? 'morgen' : `in ${n} Tagen`}. Danach läuft der Grundplan weiter.</p>
+      <button class="open-btn" data-act="newZiel">Neues Ziel</button></div>`;
+  }
 
   const pending = plan.sessions
     .flatMap((s) => s.exercises || [])
-    .filter((ex) => st().suggestions[sugKey(plan.week, ex.id)]?.status === 'pending');
+    .filter((ex) => st().suggestions[sugKey(plan.weekKey, ex.id)]?.status === 'pending');
   if (pending.length) {
     html += `<div class="banner"><p><strong>Coach:</strong> ${pending.length} ${pending.length === 1 ? 'Vorschlag' : 'Vorschläge'} für heute</p>
       <a class="open-btn" href="#/tag/${t}/gymA">Ansehen</a></div>`;
@@ -345,44 +347,186 @@ function viewToday() {
   html += `<section class="block"><div class="row spread"><h2>Heute</h2>${progressText(t)}</div>${progressHtml(t)}
     ${timelineHtml(plan, { markNext: true, openLinks: true })}
     <div class="btn-row"><a class="btn ghost wide" href="#/tag/${t}">Tagebuch und Details</a></div></section>`;
-  return html + weekSheetDialog();
+  return html + weekSheetDialog() + zielSheetDialog();
 }
 
 // ---------- Ansicht: Plan ----------
 
+function zielCard(t) {
+  const ctx = P.context(t, S.cfg());
+  const upcoming = P.upcomingZiel(t, st().ziele);
+  let html = '<section class="ziel-card">';
+  if (ctx.kind === 'ziel') {
+    const json = P.planJsonOf(ctx.ziel);
+    const done = Math.min(1, (P.daysBetween(ctx.start, t) + 1) / (ctx.weeks * 7));
+    html += `<h2>${esc(json.name)}</h2>${json.ziel ? `<p class="muted small">${esc(json.ziel)}</p>` : ''}
+      <p class="ziel-meta">Woche ${ctx.week} von ${ctx.weeks}, ${esc(ctx.phase.name)}. Bis ${esc(P.longDate(P.addDays(ctx.end, -1)))}.</p>
+      <div class="progress"><span style="--p:${done}"></span></div>
+      <label class="inline-field"><span>Start</span><input class="input date" type="date" data-act="zielStart" data-id="${esc(ctx.ziel.id)}" value="${esc(ctx.ziel.start)}"></label>
+      <div class="btn-row"><button class="btn" data-act="newZiel">Neues Ziel</button>
+      <button class="btn danger" data-act="endZiel" data-id="${esc(ctx.ziel.id)}">${ui.confirmEnd ? 'Wirklich beenden? Nochmal tippen' : 'Ziel beenden'}</button></div>`;
+  } else {
+    html += `<h2>Grundplan</h2><p class="muted small">Kein Ziel aktiv. 3 Wochen steigern, 1 Woche leichter, immer weiter, bis du ein neues Ziel startest.</p>
+      <p class="ziel-meta">Woche ${ctx.week} von 4, ${esc(ctx.phase.name)}.</p>
+      <div class="btn-row"><button class="btn" data-act="newZiel">Neues Ziel</button></div>`;
+  }
+  if (upcoming) {
+    html += `<div class="ziel-next"><p><strong>Geplant:</strong> ${esc(P.planJsonOf(upcoming).name)} ab ${esc(P.longDate(upcoming.start))}</p>
+      <label class="inline-field"><span>Start</span><input class="input date" type="date" data-act="zielStart" data-id="${esc(upcoming.id)}" value="${esc(upcoming.start)}"></label>
+      <div class="btn-row"><button class="btn ghost small-btn" data-act="delZiel" data-id="${esc(upcoming.id)}">Geplantes Ziel entfernen</button></div></div>`;
+  }
+  return html + '</section>';
+}
+
 function viewPlan() {
   const t = todayISO();
-  const s0 = start();
-  const curWeek = P.locate(t, s0)?.week;
-  let html = `<h1>8 Wochen</h1><p class="muted small" style="margin-top:4px">Tippe auf W1–W8, um eine Woche anzupassen.</p>`;
+  const cfg = S.cfg();
+  const thisMonday = P.mondayOf(t);
+  const first = P.addDays(thisMonday, (ui.calOffset - 2) * 7);
+  let html = `<h1>Plan</h1>${zielCard(t)}`;
+  html += `<div class="cal-nav"><button class="btn ghost small-btn" data-act="calShift" data-val="-4" aria-label="Frühere Wochen">${ICON.left}Früher</button>
+    <button class="btn ghost small-btn" data-act="calShift" data-val="0">Heute</button>
+    <button class="btn ghost small-btn" data-act="calShift" data-val="4" aria-label="Spätere Wochen">Später${ICON.right}</button></div>`;
   html += `<div class="cal-head"><span></span>${P.WEEKDAYS_SHORT.map((d) => `<span>${d}</span>`).join('')}</div>`;
-  for (const ph of P.PHASES) {
-    const range = ph.weeks.length > 1 ? `Woche ${ph.weeks[0]}–${ph.weeks[ph.weeks.length - 1]}` : `Woche ${ph.weeks[0]}`;
-    html += `<div class="cal-phase"><h2>${esc(ph.name)}</h2><span class="muted small">${range}</span></div>`;
-    for (const w of ph.weeks) {
-      html += `<div class="cal-week"><button class="cal-wk ${w === curWeek ? 'current' : ''}" data-act="weekSheet" data-week="${w}" aria-label="Woche ${w} anpassen">W${w}${ICON.gear}</button>`;
-      for (let d = 0; d < 7; d++) {
-        const date = P.dateOf(w, d, s0);
-        const plan = planFor(date);
-        const prog = dayProgress(date);
-        const labels = plan.sessions
-          .filter((s) => s.type !== 'prehab' && s.type !== 'prehabShort')
-          .map((s) => P.SESSION_SHORT[s.type])
-          .slice(0, 2);
-        const light = plan.sessions.every((s) => s.type === 'rest' || s.type === 'free');
-        const cls = ['cell', prog.ratio >= 1 ? 'full' : '', date === t ? 'today' : '', date < t ? 'past' : '', light ? 'light' : '']
-          .filter(Boolean)
-          .join(' ');
-        html += `<a class="${cls}" href="#/tag/${date}" style="--p:${prog.ratio}" aria-label="${esc(P.longDate(date))}: ${esc(
-          plan.sessions.map((s) => s.title).join(', '),
-        )}, ${prog.n} von ${prog.total} erledigt">
-          <span class="fill"></span><span class="d">${P.fromISO(date).getDate()}</span>${labels.map((l) => `<span class="s">${esc(l)}</span>`).join('')}</a>`;
-      }
-      html += `</div>`;
+  let lastGroup = '';
+  for (let w = 0; w < 12; w++) {
+    const monday = P.addDays(first, w * 7);
+    const ctx = P.context(monday, cfg);
+    const group = `${ctx.plan.name}|${ctx.phase.name}|${ctx.start}`;
+    if (group !== lastGroup) {
+      const ph = ctx.phase;
+      const range = ph.weeks.length > 1 ? `Woche ${Math.min(...ph.weeks)}–${Math.max(...ph.weeks)}` : `Woche ${ph.weeks[0]}`;
+      html += `<div class="cal-phase"><h2>${esc(ph.name)}</h2><span class="muted small">${esc(ctx.plan.name)}, ${range}</span></div>`;
+      lastGroup = group;
     }
+    html += `<div class="cal-week"><button class="cal-wk ${monday === thisMonday ? 'current' : ''}" data-act="weekSheet" data-week="${monday}" aria-label="KW ${P.isoWeek(monday)} anpassen"><small>KW</small>${P.isoWeek(monday)}${ICON.gear}</button>`;
+    for (let d = 0; d < 7; d++) {
+      const date = P.addDays(monday, d);
+      const plan = planFor(date);
+      const prog = dayProgress(date);
+      const labels = plan.sessions
+        .filter((s) => s.type !== 'prehab' && s.type !== 'prehabShort')
+        .map((s) => P.SESSION_SHORT[s.type])
+        .slice(0, 2);
+      const light = plan.sessions.every((s) => s.type === 'rest' || s.type === 'free');
+      const cls = ['cell', prog.ratio >= 1 ? 'full' : '', date === t ? 'today' : '', date < t ? 'past' : '', light ? 'light' : '']
+        .filter(Boolean)
+        .join(' ');
+      html += `<a class="${cls}" href="#/tag/${date}" style="--p:${prog.ratio}" aria-label="${esc(P.longDate(date))}: ${esc(
+        plan.sessions.map((s) => s.title).join(', '),
+      )}, ${prog.n} von ${prog.total} erledigt">
+        <span class="fill"></span><span class="d">${P.fromISO(date).getDate()}</span>${labels.map((l) => `<span class="s">${esc(l)}</span>`).join('')}</a>`;
+    }
+    html += `</div>`;
   }
   html += `<div class="legend"><span><b>A</b>Gym A</span><span><b>B</b>Gym B</span><span><b>HB</b>Handball</span><span><b>Bo</b>Bouldern</span><span><b>Spiel</b></span><span><b>Ruhe</b></span></div>`;
-  return html + weekSheetDialog();
+
+  const past = st().ziele.filter((z) => P.zielEnd(z) <= t).sort((a, b) => (a.start < b.start ? 1 : -1));
+  if (past.length) {
+    html += `<details class="why block" data-key="pastZiele" ${ui.openDetails.has('pastZiele') ? 'open' : ''}><summary>Frühere Ziele (${past.length})</summary>
+      <ul class="entries">${past
+        .map(
+          (z) =>
+            `<li><span>${esc(P.planJsonOf(z)?.name || 'Ziel')}</span><span class="muted small">${esc(P.shortDate(z.start))} bis ${esc(P.shortDate(P.addDays(P.zielEnd(z), -1)))}${
+              z.endedAt ? ', vorzeitig beendet' : ''
+            }</span><span></span></li>`,
+        )
+        .join('')}</ul></details>`;
+  }
+  return html + weekSheetDialog() + zielSheetDialog();
+}
+
+// ---------- Neues Ziel (Fenster) ----------
+
+const zielSheetDialog = () => `<dialog class="sheet tall" id="zielSheet" aria-labelledby="zielSheetTitle"></dialog>`;
+
+function defaultZielStart() {
+  const t = todayISO();
+  const ctx = P.context(t, S.cfg());
+  // Wenn ein Ziel läuft: direkt danach. Sonst: nächster Montag.
+  if (ctx.kind === 'ziel') return ctx.end;
+  return P.addDays(P.mondayOf(t), 7);
+}
+
+function planPreviewHtml() {
+  if (ui.planErrors) {
+    return `<div class="warn-box"><strong>Der Plan passt noch nicht:</strong><ul class="rules small">${ui.planErrors
+      .map((e) => `<li>${esc(e)}</li>`)
+      .join('')}</ul><p class="small" style="margin-top:8px">Schick Claude diese Liste, dann korrigiert es den Plan.</p></div>`;
+  }
+  const j = ui.pendingPlan;
+  if (!j) return '';
+  const start = P.mondayOf(ui.pendingStart || defaultZielStart());
+  const units = Object.values(j.einheiten)
+    .map((u) => `${esc(u.titel)}: ${u.uebungen.length} ${u.uebungen.length === 1 ? 'Übung' : 'Übungen'}`)
+    .join('<br>');
+  const phases = j.phasen
+    .map((p) => `${esc(p.name)} (Woche ${Math.min(...p.wochen)}${p.wochen.length > 1 ? `–${Math.max(...p.wochen)}` : ''})`)
+    .join(', ');
+  const ctx = P.context(start, S.cfg());
+  const overlap =
+    ctx.kind === 'ziel' && ctx.start < start ? `<p class="hint">„${esc(ctx.plan.name)}“ endet dann am ${esc(P.longDate(P.addDays(start, -1)))}.</p>` : '';
+  return `<div class="preview"><h3>${esc(j.name)}</h3>${j.ziel ? `<p class="muted small">${esc(j.ziel)}</p>` : ''}
+    <p class="small" style="margin-top:8px"><strong>${j.wochen} ${j.wochen === 1 ? 'Woche' : 'Wochen'}:</strong> ${phases}</p>
+    <p class="small" style="margin-top:6px">${units}</p>
+    <label class="inline-field"><span>Start (Montag)</span><input class="input date" type="date" id="zielStartInput" value="${esc(start)}"></label>
+    ${overlap}
+    <div class="btn-row"><button class="btn signal wide" data-act="startZiel">Ziel starten</button></div></div>`;
+}
+
+function openZielSheet() {
+  const dlg = document.getElementById('zielSheet');
+  if (!dlg) return;
+  dlg.innerHTML = `<div class="row spread"><h2 id="zielSheetTitle">Neues Ziel</h2><button class="btn ghost small-btn" data-act="closeZiel">Schließen</button></div>
+    <ol class="steps small">
+      <li><strong>Anfrage kopieren</strong> und in einen Claude-Chat einfügen. Schreib dein Ziel dazu.</li>
+      <li><strong>Antwort von Claude</strong> hier einfügen oder als Datei wählen, dann prüfen.</li>
+    </ol>
+    <div class="btn-row"><button class="btn" data-act="copyPrompt">Anfrage für Claude kopieren</button></div>
+    <textarea class="input code" id="planText" placeholder="Plan von Claude hier einfügen" aria-label="Plan von Claude">${esc(ui.planText)}</textarea>
+    <div class="btn-row"><button class="btn" data-act="checkPlan">Plan prüfen</button>
+      <button class="btn ghost" data-act="pickPlanFile">Datei wählen</button>
+      <input type="file" id="planFile" accept=".json,application/json,text/plain" hidden></div>
+    <div id="planPreview">${planPreviewHtml()}</div>`;
+  if (!dlg.open) dlg.showModal();
+  dlg.onclose = () => {
+    ui.zielSheet = false;
+  };
+}
+
+function checkPlanText(text) {
+  ui.planText = text;
+  ui.pendingPlan = null;
+  ui.planErrors = null;
+  ui.pendingStart = null;
+  try {
+    const json = P.parsePlanText(text);
+    const v = P.validatePlan(json);
+    if (v.ok) ui.pendingPlan = json;
+    else ui.planErrors = v.errors;
+  } catch (e) {
+    ui.planErrors = [e.message];
+  }
+  const box = document.getElementById('planPreview');
+  if (box) box.innerHTML = planPreviewHtml();
+}
+
+function startZiel() {
+  const json = ui.pendingPlan;
+  if (!json) return;
+  const input = document.getElementById('zielStartInput');
+  const start = P.mondayOf(input?.value && /^\d{4}-\d{2}-\d{2}$/.test(input.value) ? input.value : defaultZielStart());
+  ui.zielSheet = false;
+  ui.pendingPlan = null;
+  ui.pendingStart = null;
+  ui.planText = '';
+  document.getElementById('zielSheet')?.close();
+  S.update((s) => {
+    // Ein laufendes Ziel endet, wenn das neue beginnt
+    for (const z of s.ziele) if (z.start < start && start < P.zielEnd(z)) z.endedAt = start;
+    s.ziele.push({ id: `z${Date.now()}`, start, plan: json });
+  });
+  toast(`„${json.name}“ startet am ${P.longDate(start)}`);
 }
 
 // ---------- Ansicht: Ernährung ----------
@@ -414,15 +558,19 @@ function weightStatus(list) {
 }
 
 function weightChart(list) {
-  const s0 = start();
-  const end = P.addDays(s0, 55);
-  const base = list.find(([d]) => d >= s0)?.[1] ?? list[0]?.[1] ?? 74;
-  const first = list.length && list[0][0] < s0 ? list[0][0] : s0;
-  const last = list.length && list[list.length - 1][0] > end ? list[list.length - 1][0] : end;
-  const span = Math.max(1, P.daysBetween(first, last));
-  const kgs = list.map(([, kg]) => kg);
+  const t = todayISO();
+  const lastDay = list.length && list[list.length - 1][0] > t ? list[list.length - 1][0] : t;
+  const earliest = P.addDays(P.mondayOf(t), -16 * 7);
+  const shown = list.filter(([d]) => d >= earliest);
+  const first = P.mondayOf(shown.length ? shown[0][0] : t);
+  const end = P.addDays(lastDay, 28);
+  const span = Math.max(1, P.daysBetween(first, end));
+  const base = shown[0]?.[1] ?? 74;
+  const baseDay = shown[0]?.[0] ?? first;
+  const kgs = shown.map(([, kg]) => kg);
+  const corr = (rate, d) => base + (P.daysBetween(baseDay, d) / 7) * rate;
   const yMin = Math.floor(Math.min(base - 1, ...kgs));
-  const yMax = Math.ceil(Math.max(base + 4.5, ...kgs));
+  const yMax = Math.ceil(Math.max(corr(0.5, end) + 0.5, ...kgs));
   const W = 340;
   const H = 190;
   const L = 30;
@@ -431,24 +579,26 @@ function weightChart(list) {
   const B = 24;
   const x = (d) => L + (P.daysBetween(first, d) / span) * (W - L - R);
   const y = (kg) => T + (1 - (kg - yMin) / (yMax - yMin)) * (H - T - B);
-  // Zielbereich: +0,25 bis +0,5 kg pro Woche ab Woche 1
-  const corr = (rate, d) => base + (P.daysBetween(s0, d) / 7) * rate;
-  const band = `M ${x(s0)} ${y(corr(0.25, s0))} L ${x(end)} ${y(corr(0.25, end))} L ${x(end)} ${y(corr(0.5, end))} L ${x(s0)} ${y(corr(0.5, s0))} Z`;
+  // Zielbereich: +0,25 bis +0,5 kg pro Woche ab dem ersten Eintrag
+  const band = `M ${x(baseDay)} ${y(corr(0.25, baseDay))} L ${x(end)} ${y(corr(0.25, end))} L ${x(end)} ${y(corr(0.5, end))} L ${x(baseDay)} ${y(corr(0.5, baseDay))} Z`;
   let grid = '';
   const step = yMax - yMin > 6 ? 2 : 1;
   for (let v = yMin; v <= yMax; v += step) {
     grid += `<line class="gl" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="ax" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
   }
-  for (let w = 1; w <= 8; w++) {
-    grid += `<text class="ax" x="${x(P.addDays(s0, (w - 1) * 7))}" y="${H - 6}">W${w}</text>`;
+  const tickEvery = span > 120 ? 28 : 14;
+  for (let d = first; d <= end; d = P.addDays(d, tickEvery)) {
+    if (x(d) > W - R - 20) break;
+    grid += `<text class="ax" x="${x(d)}" y="${H - 6}">${P.shortDate(d)}</text>`;
   }
-  const pts = list.map(([d, kg]) => [Number(x(d).toFixed(1)), Number(y(kg).toFixed(1)), d, kg]);
+  const pts = shown.map(([d, kg]) => [Number(x(d).toFixed(1)), Number(y(kg).toFixed(1)), d, kg]);
   const line = pts.length > 1 ? `<path class="wline" d="M ${pts.map(([px, py]) => `${px} ${py}`).join(' L ')}"/>` : '';
   const dots = pts.map(([px, py]) => `<circle class="wdot" cx="${px}" cy="${py}" r="4.5"/>`).join('');
+  const today = `<line class="todayline" x1="${x(t)}" x2="${x(t)}" y1="${T}" y2="${H - B}"/>`;
   const label = `<text class="band-label" x="${x(end) - 2}" y="${y(corr(0.5, end)) - 7}" text-anchor="end">Zielbereich</text>`;
   return `<div class="chart" data-points='${esc(JSON.stringify(pts))}'>
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Gewichtsverlauf mit Zielbereich">
-      ${grid}<path class="band" d="${band}"/>${label}${line}${dots}
+      ${grid}<path class="band" d="${band}"/>${label}${today}${line}${dots}
       <line class="cross" x1="0" x2="0" y1="${T}" y2="${H - B}" style="display:none"/>
     </svg><div class="tip" role="status" hidden></div></div>`;
 }
@@ -485,7 +635,7 @@ function setupChart() {
 
 function viewNutrition() {
   const t = todayISO();
-  const plan = planFor(t) || (P.daysBetween(t, start()) > 0 ? planFor(start()) : null);
+  const plan = planFor(t);
   const list = S.weightList();
   const status = weightStatus(list);
   const lastEntry = list[list.length - 1];
@@ -566,15 +716,11 @@ function viewNutrition() {
 
 function viewDay(date) {
   const plan = planFor(date);
-  if (!plan) {
-    return `<div class="empty"><h1>Kein Plan-Tag</h1><p class="muted" style="margin-top:8px">${esc(P.longDate(date))} liegt außerhalb der 8 Wochen.</p>
-      <div class="btn-row" style="justify-content:center"><a class="btn" href="#/plan">Zum Plan</a></div></div>`;
-  }
   const data = S.dayData(date);
   const prev = P.addDays(date, -1);
   const next = P.addDays(date, 1);
-  const hasPrev = !!P.locate(prev, start());
-  const hasNext = !!P.locate(next, start());
+  const hasPrev = true;
+  const hasNext = true;
   const trainSessions = plan.sessions.filter((s) => s.exercises?.length);
   const hasGym = plan.sessions.some((s) => s.type === 'gymA' || s.type === 'gymB');
   let seg = ui.daySeg[date] || (hasGym ? 'training' : 'ablauf');
@@ -583,7 +729,7 @@ function viewDay(date) {
   const tabs = [['ablauf', 'Ablauf'], ...(trainSessions.length ? [['training', 'Training']] : []), ['tagebuch', 'Tagebuch']];
   let html = `<header class="day-head">
       <a class="icon-btn ${hasPrev ? '' : 'placeholder'}" href="#/tag/${prev}" aria-label="Vorheriger Tag">${ICON.left}</a>
-      <div class="title"><h1>${esc(P.longDate(date))}</h1><p class="muted small">Woche ${plan.week}, ${esc(plan.phase.name)}</p></div>
+      <div class="title"><h1>${esc(P.longDate(date))}</h1><p class="muted small">${esc(plan.ctx.plan.name)}, Woche ${plan.week}, ${esc(plan.phase.name)}</p></div>
       <a class="icon-btn ${hasNext ? '' : 'placeholder'}" href="#/tag/${next}" aria-label="Nächster Tag">${ICON.right}</a>
     </header>
     <div class="day-tabs"><div class="seg" role="tablist" aria-label="Bereich">${tabs
@@ -621,7 +767,7 @@ function sessionHtml(plan, s, data) {
   }</div>`;
 
   const incoming = s.exercises
-    .map((ex) => ({ ex, sg: st().suggestions[sugKey(plan.week, ex.id)] }))
+    .map((ex) => ({ ex, sg: st().suggestions[sugKey(plan.weekKey, ex.id)] }))
     .filter((x) => x.sg && x.sg.status === 'pending');
   if (incoming.length) {
     html += `<div class="coach-box"><h3>Vorschläge vom Coach</h3>
@@ -629,11 +775,11 @@ function sessionHtml(plan, s, data) {
         .map(
           ({ ex, sg }) => `<div class="coach-item"><strong>${esc(ex.name)}</strong>${changeHtml(sg.from, sg.kg)}
           <p class="coach-reason">${esc(sg.reason)}</p>
-          <div class="btn-row"><button class="btn small-btn" data-act="acceptSug" data-key="${sugKey(plan.week, ex.id)}">Übernehmen</button>
-          <button class="btn ghost small-btn" data-act="dismissSug" data-key="${sugKey(plan.week, ex.id)}">Verwerfen</button></div></div>`,
+          <div class="btn-row"><button class="btn small-btn" data-act="acceptSug" data-key="${sugKey(plan.weekKey, ex.id)}">Übernehmen</button>
+          <button class="btn ghost small-btn" data-act="dismissSug" data-key="${sugKey(plan.weekKey, ex.id)}">Verwerfen</button></div></div>`,
         )
         .join('')}
-      ${incoming.length > 1 ? `<button class="btn wide" data-act="acceptAllIncoming" data-week="${plan.week}">Alle übernehmen</button>` : ''}
+      ${incoming.length > 1 ? `<button class="btn wide" data-act="acceptAllIncoming" data-week="${plan.weekKey}">Alle übernehmen</button>` : ''}
     </div>`;
   }
 
@@ -658,7 +804,7 @@ function changeHtml(from, to) {
 }
 
 function targetFor(plan, ex) {
-  const sg = st().suggestions[sugKey(plan.week, ex.id)];
+  const sg = st().suggestions[sugKey(plan.weekKey, ex.id)];
   if (sg && sg.status === 'accepted') return { kg: sg.kg, label: 'Ziel' };
   const last = S.lastWeight(ex.id, plan.date);
   if (last) return { kg: last, label: 'zuletzt' };
@@ -721,31 +867,32 @@ function exerciseHtml(plan, ex, data) {
 }
 
 function coachHtml(plan, data) {
-  const nextDate = P.nextSessionDate(plan.date, 'gymA', start(), st().weeks);
+  const next = P.nextSession(plan.date, 'gymA', S.cfg());
   const results = data.coach?.results || [];
   let html = `<div class="coach-box" id="coach"><h3>Coach</h3>`;
-  if (!nextDate) return html + `<p class="muted small">Letzte Gym-A-Einheit im Plan, keine Vorschläge mehr.</p></div>`;
-  html += `<p class="muted small">Vorschläge für ${esc(P.longDate(nextDate))}, nach den Plan-Regeln.</p>
+  if (!next) return html + `<p class="muted small">Keine nächste Gym-A-Einheit gefunden.</p></div>`;
+  const other = next.plan.ctx.plan.name !== plan.ctx.plan.name ? ` (${esc(next.plan.ctx.plan.name)})` : '';
+  html += `<p class="muted small">Vorschläge für ${esc(P.longDate(next.date))}${other}, nach den Plan-Regeln.</p>
     <div class="btn-row"><button class="btn signal wide" data-act="coach" data-date="${plan.date}">Training auswerten & nächste Woche planen</button></div>`;
   if (results.length) {
-    const nextWeek = P.locate(nextDate, start()).week;
+    const nextKey = next.plan.weekKey;
     let pendingCount = 0;
     html += results
       .map((r) => {
-        const sg = st().suggestions[sugKey(nextWeek, r.exId)];
+        const sg = st().suggestions[sugKey(nextKey, r.exId)];
         let action = '';
         if (r.status !== 'none' && sg && sg.srcDate === plan.date) {
           if (sg.status === 'pending') {
             pendingCount++;
-            action = `<div class="btn-row"><button class="btn small-btn" data-act="acceptSug" data-key="${sugKey(nextWeek, r.exId)}">Übernehmen</button>
-              <button class="btn ghost small-btn" data-act="dismissSug" data-key="${sugKey(nextWeek, r.exId)}">Verwerfen</button></div>`;
+            action = `<div class="btn-row"><button class="btn small-btn" data-act="acceptSug" data-key="${sugKey(nextKey, r.exId)}">Übernehmen</button>
+              <button class="btn ghost small-btn" data-act="dismissSug" data-key="${sugKey(nextKey, r.exId)}">Verwerfen</button></div>`;
           } else action = `<p class="status-tag">${sg.status === 'accepted' ? 'Übernommen' : 'Verworfen'}</p>`;
         }
         const change = r.status === 'none' ? '' : changeHtml(r.from, r.to);
         return `<div class="coach-item"><strong>${esc(r.name)}</strong>${change}<p class="coach-reason">${esc(r.reason)}</p>${action}</div>`;
       })
       .join('');
-    if (pendingCount > 1) html += `<button class="btn wide" data-act="acceptAllFrom" data-date="${plan.date}" data-week="${nextWeek}">Alle übernehmen</button>`;
+    if (pendingCount > 1) html += `<button class="btn wide" data-act="acceptAllFrom" data-date="${plan.date}" data-week="${nextKey}">Alle übernehmen</button>`;
   }
   return html + '</div>';
 }
@@ -822,9 +969,6 @@ function viewSettings() {
         )
         .join('')}</div>
     </div>
-    <div class="setting"><h2>Startdatum</h2>
-      <input class="input" type="date" data-act="start" value="${esc(s.start)}" style="margin-top:10px" aria-label="Startdatum, Montag von Woche 1">
-    </div>
     <div class="setting"><h2>Darstellung</h2><div class="seg" role="radiogroup" aria-label="Darstellung" style="margin-top:10px">${themeSeg}</div></div>
     <div class="setting"><h2>Daten</h2>
       <p class="muted small" style="margin-top:4px">Alles bleibt auf diesem Handy. Speichere ab und zu ein Backup.</p>
@@ -842,7 +986,7 @@ function viewSettings() {
     </div>
     <div class="setting"><h2>Installieren</h2>
       <p class="small" style="margin-top:4px">In Safari: Teilen-Symbol, dann „Zum Home-Bildschirm“.</p>
-      <p class="muted small" style="margin-top:8px">Version 1.1</p>
+      <p class="muted small" style="margin-top:8px">Version 1.2</p>
     </div>
   </section>`;
 }
@@ -854,7 +998,7 @@ function markdownFor(date) {
   const data = S.dayData(date);
   const incoming = plan.sessions
     .flatMap((s) => s.exercises || [])
-    .map((ex) => st().suggestions[sugKey(plan.week, ex.id)] && { ...st().suggestions[sugKey(plan.week, ex.id)], exId: ex.id })
+    .map((ex) => st().suggestions[sugKey(plan.weekKey, ex.id)] && { ...st().suggestions[sugKey(plan.weekKey, ex.id)], exId: ex.id, name: ex.name })
     .filter(Boolean);
   return dayMarkdown(plan, data, incoming, { weight: st().weights[date], protein: S.proteinFor(plan) });
 }
@@ -930,22 +1074,21 @@ function fillPlan(date, exId) {
 
 function runCoach(date) {
   const plan = planFor(date);
-  const session = plan.sessions.find((s) => s.type === 'gymA');
-  const nextDate = P.nextSessionDate(date, 'gymA', start(), st().weeks);
-  if (!session || !nextDate) return;
+  const session = plan.sessions.find((x) => x.type === 'gymA');
+  const next = P.nextSession(date, 'gymA', S.cfg());
+  if (!session || !next) return;
   S.saveNow();
-  const results = C.evaluateSession(session, plan.week, S.dayData(date).logs);
-  const nextWeek = P.locate(nextDate, start()).week;
+  const results = C.evaluateSession(session, S.dayData(date).logs, next.session);
   S.update((s) => {
     const d = S.ensureDay(s, date);
-    d.coach = { at: new Date().toISOString(), nextDate, results };
+    d.coach = { at: new Date().toISOString(), nextDate: next.date, results };
     for (const r of results) {
       if (r.status === 'none') continue;
-      s.suggestions[sugKey(nextWeek, r.exId)] = { exId: r.exId, kg: r.to, from: r.from, reason: r.reason, status: 'pending', srcDate: date };
+      s.suggestions[sugKey(next.plan.weekKey, r.exId)] = { exId: r.exId, kg: r.to, from: r.from, reason: r.reason, status: 'pending', srcDate: date };
     }
   });
   const n = results.filter((r) => r.status !== 'none').length;
-  toast(n ? `${n} ${n === 1 ? 'Vorschlag' : 'Vorschläge'} für ${P.longDate(nextDate)}` : 'Keine Gewichte eingetragen');
+  toast(n ? `${n} ${n === 1 ? 'Vorschlag' : 'Vorschläge'} für ${P.longDate(next.date)}` : 'Keine Gewichte eingetragen');
   requestAnimationFrame(() => document.getElementById('coach')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
 }
 
@@ -958,7 +1101,7 @@ function saveWeight(date) {
   S.update((s) => {
     s.weights[date] = kg;
     const d = S.ensureDay(s, date);
-    if (P.locate(date, start())?.dow === 0) d.done['b-weigh'] = true;
+    if (P.weekday(date) === 0) d.done['b-weigh'] = true;
   });
   toast(`${fmt1(kg)} kg gespeichert`);
 }
@@ -995,8 +1138,54 @@ document.addEventListener('click', async (e) => {
       });
       break;
     case 'weekSheet':
-      ui.sheetWeek = Number(week);
+      ui.sheetWeek = week;
       openWeekSheet(ui.sheetWeek);
+      break;
+    case 'calShift':
+      ui.calOffset = Number(val) === 0 ? 0 : ui.calOffset + Number(val);
+      render();
+      break;
+    case 'newZiel':
+      ui.zielSheet = true;
+      openZielSheet();
+      break;
+    case 'closeZiel':
+      document.getElementById('zielSheet')?.close();
+      ui.zielSheet = false;
+      break;
+    case 'copyPrompt': {
+      const text = buildClaudePrompt(st(), todayISO(), S.lastLog);
+      toast((await copyText(text)) ? 'Anfrage kopiert. Jetzt in Claude einfügen.' : 'Kopieren hat nicht geklappt');
+      break;
+    }
+    case 'checkPlan':
+      checkPlanText(document.getElementById('planText')?.value || '');
+      break;
+    case 'pickPlanFile':
+      document.getElementById('planFile')?.click();
+      break;
+    case 'startZiel':
+      startZiel();
+      break;
+    case 'endZiel':
+      if (!ui.confirmEnd) {
+        ui.confirmEnd = true;
+        render();
+      } else {
+        ui.confirmEnd = false;
+        const t = todayISO();
+        S.update((s) => {
+          const z = s.ziele.find((x) => x.id === el.dataset.id);
+          if (z) z.endedAt = z.start > t ? z.start : t;
+        });
+        toast('Ziel beendet. Der Grundplan läuft weiter.');
+      }
+      break;
+    case 'delZiel':
+      S.update((s) => {
+        s.ziele = s.ziele.filter((x) => x.id !== el.dataset.id);
+      });
+      toast('Geplantes Ziel entfernt');
       break;
     case 'closeSheet':
       document.getElementById('weekSheet')?.close();
@@ -1135,6 +1324,8 @@ document.addEventListener('click', async (e) => {
 
 document.addEventListener('input', (e) => {
   const el = e.target;
+  if (el.id === 'planText') ui.planText = el.value;
+  if (el.id === 'zielStartInput') ui.pendingStart = el.value;
   const act = el.dataset?.act;
   if (!act) return;
   const { date, key } = el.dataset;
@@ -1172,9 +1363,25 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('change', async (e) => {
   const el = e.target;
   const act = el.dataset?.act;
-  if (act === 'start' && /^\d{4}-\d{2}-\d{2}$/.test(el.value)) {
-    S.update((s) => (s.settings.start = el.value), { quiet: true });
-    toast(`Woche 1 startet am ${P.longDate(el.value)}`);
+  if (act === 'zielStart' && /^\d{4}-\d{2}-\d{2}$/.test(el.value)) {
+    const start = P.mondayOf(el.value);
+    S.update((s) => {
+      const z = s.ziele.find((x) => x.id === el.dataset.id);
+      if (z) z.start = start;
+    });
+    toast(`Start: ${P.longDate(start)}`);
+  }
+  if (el.id === 'zielStartInput' && ui.pendingPlan) {
+    ui.pendingStart = el.value;
+    const box = document.getElementById('planPreview');
+    if (box) box.innerHTML = planPreviewHtml();
+  }
+  if (el.id === 'planFile' && el.files?.[0]) {
+    const text = await el.files[0].text();
+    const ta = document.getElementById('planText');
+    if (ta) ta.value = text;
+    checkPlanText(text);
+    el.value = '';
   }
   if (act === 'time' && /^\d{2}:\d{2}$/.test(el.value)) {
     S.update((s) => (s.settings.times = { ...(s.settings.times || {}), [el.dataset.key]: el.value }), { quiet: true });

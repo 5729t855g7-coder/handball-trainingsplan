@@ -1,6 +1,6 @@
 // Markdown-Export eines Tages für Obsidian (mit YAML-Frontmatter)
 
-import { longDate, prescriptionParts, EXERCISES } from './plan.js';
+import { longDate, prescriptionParts } from './plan.js';
 import { fmtKg } from './coach.js';
 import { groupBySlot } from './tagesablauf.js';
 
@@ -24,6 +24,7 @@ export function dayMarkdown(plan, data, incoming = [], extra = {}) {
 
   lines.push('---');
   lines.push(`date: ${plan.date}`);
+  lines.push(`plan: ${yaml(plan.ctx?.plan?.name || '')}`);
   lines.push(`woche: ${plan.week}`);
   lines.push(`phase: ${yaml(plan.phase.name)}`);
   lines.push('einheiten:');
@@ -40,7 +41,7 @@ export function dayMarkdown(plan, data, incoming = [], extra = {}) {
   lines.push('  - training');
   lines.push('---');
   lines.push('');
-  lines.push(`# ${longDate(plan.date)}: Woche ${plan.week}, ${plan.phase.name}`);
+  lines.push(`# ${longDate(plan.date)}: ${plan.ctx?.plan?.name ? plan.ctx.plan.name + ', ' : ''}Woche ${plan.week}, ${plan.phase.name}`);
   lines.push('');
 
   lines.push('## Tagesablauf');
@@ -111,7 +112,7 @@ export function dayMarkdown(plan, data, incoming = [], extra = {}) {
       lines.push('');
       for (const sg of incoming) {
         const state = sg.status === 'accepted' ? 'übernommen' : sg.status === 'dismissed' ? 'verworfen' : 'offen';
-        lines.push(`- ${EXERCISES[sg.exId]?.name || sg.exId}: ${fmtKg(sg.kg)} kg (${state})`);
+        lines.push(`- ${sg.name || sg.exId}: ${fmtKg(sg.kg)} kg (${state})`);
       }
       lines.push('');
     }

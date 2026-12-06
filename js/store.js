@@ -1,16 +1,17 @@
 // Speicher: alles liegt im localStorage dieses Browsers (auf deinem Handy).
 // Nichts davon geht ins Internet. Backup als JSON-Datei über die Einstellungen.
 
-import { DEFAULT_START, DEFAULT_WEEK_OPTIONS } from './plan.js';
+import { DEFAULT_ZIELE, DEFAULT_WEEK_OPTIONS, addDays, mondayOf } from './plan.js';
 
 const KEY = 'htp:v1';
-const VERSION = 1;
+const VERSION = 2;
 
 function fresh() {
   return {
     version: VERSION,
-    settings: { start: DEFAULT_START, theme: 'system', installHintDismissed: false, times: {} },
-    weeks: {}, // { [woche]: { game, gameTime, stress, boulderTue, gymBFri } }
+    settings: { theme: 'system', installHintDismissed: false, times: {} },
+    ziele: DEFAULT_ZIELE.map((z) => ({ ...z })), // { id, start, builtin | plan, endedAt? }
+    weeks: {}, // { [Montag-Datum]: { game, gameTime, stress, boulderTue, gymBFri } }
     days: {}, // { [datum]: { done, logs, notes, diary, coach, protein: { g, extra } } }
     weights: {}, // { [datum]: kg }
     suggestions: {}, // { 'woche|übung': { kg, from, reason, status, srcDate } }
@@ -38,8 +39,25 @@ function migrate(data) {
     days: data.days || {},
     weights: data.weights || {},
     suggestions: data.suggestions || {},
+    ziele: Array.isArray(data.ziele) && data.ziele.length ? data.ziele : null,
     version: VERSION,
   };
+  // Version 1 hatte nur die 8 Wochen: Startdatum, Wochen 1–8 und Vorschläge nach Wochennummer
+  if (!out.ziele) {
+    const start = data.settings?.start || DEFAULT_ZIELE[0].start;
+    out.ziele = [{ ...DEFAULT_ZIELE[0], start }];
+    const toMonday = (n) => mondayOf(addDays(start, (Number(n) - 1) * 7));
+    const weeks = {};
+    for (const [k, v] of Object.entries(out.weeks)) weeks[/^\d+$/.test(k) ? toMonday(k) : k] = v;
+    out.weeks = weeks;
+    const sugg = {};
+    for (const [k, v] of Object.entries(out.suggestions)) {
+      const [w, ex] = k.split('|');
+      sugg[/^\d+$/.test(w) ? `${toMonday(w)}|${ex}` : k] = v;
+    }
+    out.suggestions = sugg;
+  }
+  delete out.settings.start;
   // Alte Version: Gewicht stand im Tagebuch
   for (const [date, d] of Object.entries(out.days)) {
     if (d?.diary?.weight && !out.weights[date]) out.weights[date] = d.diary.weight;
@@ -119,8 +137,13 @@ export function weightList() {
     .sort(([a], [b]) => (a < b ? -1 : 1));
 }
 
-export function weekOptions(week) {
-  return { ...DEFAULT_WEEK_OPTIONS, ...(state.weeks[week] || {}) };
+export function weekOptions(weekKey) {
+  return { ...DEFAULT_WEEK_OPTIONS, ...(state.weeks[weekKey] || {}) };
+}
+
+// Alles, was die Plan-Logik braucht
+export function cfg() {
+  return { ziele: state.ziele, weeks: state.weeks, times: state.settings.times || {} };
 }
 
 export function exportBackup() {
@@ -144,6 +167,19 @@ export function resetAll() {
   state = fresh();
   saveNow();
   listeners.forEach((l) => l(state));
+}
+
+// Letzter Tag mit eingetragenen Gewichten für eine Übung (für die Claude-Anfrage)
+export function lastLog(exId, beforeDate = '9999-12-31') {
+  const dates = Object.keys(state.days)
+    .filter((d) => d < beforeDate)
+    .sort()
+    .reverse();
+  for (const d of dates) {
+    const sets = (state.days[d].logs?.[exId]?.sets || []).filter((x) => String(x.kg ?? '').trim() !== '' && String(x.reps ?? '').trim() !== '');
+    if (sets.length) return { date: d, sets };
+  }
+  return null;
 }
 
 // Letztes eingetragenes Gewicht einer Übung vor einem Datum (für Platzhalter)

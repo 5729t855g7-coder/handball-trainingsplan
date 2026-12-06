@@ -1677,3 +1677,96 @@ dialog.sheet::backdrop {
 .coach-box {
   margin-top: 14px;
 }
+
+/* ---------- Version 1.2: Ziele und Dauerbetrieb ---------- */
+
+.ziel-card {
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: var(--r-m);
+  background: var(--surface);
+}
+
+.ziel-card h2 {
+  font-size: 25px;
+}
+
+.ziel-card > .muted {
+  margin-top: 4px;
+}
+
+.ziel-meta {
+  margin-top: 10px;
+  font-size: 15px;
+}
+
+.ziel-next {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 15px;
+}
+
+.input.date {
+  width: auto;
+  min-width: 150px;
+  padding: 8px 12px;
+  font: 600 17px var(--display);
+}
+
+.cal-nav {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 22px;
+}
+
+.cal-nav .btn {
+  gap: 4px;
+}
+
+.cal-nav svg {
+  width: 18px;
+  height: 18px;
+}
+
+.cal-wk small {
+  font: 600 10px/1 var(--display);
+  color: var(--muted);
+}
+
+.cal-wk.current small {
+  color: var(--signal);
+}
+
+dialog.sheet.tall {
+  max-height: 92vh;
+  overflow-y: auto;
+}
+
+textarea.input.code {
+  min-height: 130px;
+  margin-top: 14px;
+  font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace;
+}
+
+.preview {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border-radius: var(--r-m);
+  border: 2px solid var(--court);
+}
+
+.preview h3 {
+  font-size: 22px;
+}
+
+.warn-box .rules {
+  margin-top: 8px;
+}
+
+.chart .todayline {
+  stroke: var(--signal);
+  stroke-width: 1.5;
+  opacity: 0.7;
+}
